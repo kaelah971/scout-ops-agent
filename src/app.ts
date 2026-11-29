@@ -130,7 +130,10 @@ export function createApp(deps: PipelineDeps, cfg: AppConfig) {
     if (!inc) return c.json({ error: "not found" }, 404);
     const props = db.prepare("SELECT outcome FROM proposals WHERE incident_id = ? ORDER BY created_at").all(inc.id) as { outcome: string }[];
     const outcome = props.length ? props[props.length - 1].outcome : null;
-    const settled = !["recorded", "diagnosing", "assessing", "recovering", "pending"].includes(inc.status);
+    // Only terminal states count as settled. Anything else (including a brand-new "open"
+    // incident) means SCOUT is still working, and the agent must wait.
+    const SETTLED = new Set(["recovered", "resolved_no_retry", "blocked", "awaiting_approval", "outcome_unknown", "failed", "blocked_by_policy"]);
+    const settled = SETTLED.has(inc.status);
     return c.json({
       incident_id: inc.id,
       run_id: inc.run_id,
