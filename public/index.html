@@ -151,13 +151,15 @@ async function api(path, init={}){
 
 function gate(msg){
   clearInterval(timer);
-  const input = h("input",{type:"password",id:"tok",autocomplete:"off","aria-label":"Admin token"});
+  const input = h("input",{type:"password",id:"tok",autocomplete:"off",autocapitalize:"off",autocorrect:"off",spellcheck:"false",
+    inputmode:"text",placeholder:"ad_…","aria-label":"Admin token"});
   $root.replaceChildren(h("form",{class:"gate",onsubmit:(e)=>{e.preventDefault(); token=input.value.trim(); if(!token) return; store.set("scout_admin",token); boot();}},
     h("p",{class:"brand"},"Scout"),
-    h("p",{},"Open the strip bay with your admin token (SCOUT_ADMIN_TOKEN)."),
+    h("p",{},"Paste the admin token to open the strip bay. It starts with ad_ and lives in this Sprite's service environment as SCOUT_ADMIN_TOKEN."),
     input,
     msg ? h("p",{class:"err",role:"alert"},msg) : null,
-    h("button",{class:"btn primary",type:"submit"},"Open strip bay")));
+    h("button",{class:"btn primary",type:"submit"},"Open strip bay"),
+    h("p",{class:"muted",style:"margin-top:14px;font-size:12px"},"It is printed by the deploy and lives in the Sprite's service environment as SCOUT_ADMIN_TOKEN. This page is public; the token is what keeps it yours.")));
   input.focus();
 }
 

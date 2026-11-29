@@ -109,5 +109,48 @@ export function defaultRegistry(sprite: SpriteRuntime): HandlerRegistry {
     },
   });
 
+  // Real network, not a fixture. An idempotent read SCOUT is allowed to re-issue.
+  // The URL comes from the operation's declared args, never from error text, and it
+  // must be https on an allowlisted host. Redirects are not followed.
+  const READ_HOSTS = new Set(["api.github.com", "httpbin.org"]);
+  const readUrl = (p: HandlerPayload): string | null => {
+    const raw = typeof p.args?.url === "string" ? p.args.url : "";
+    try {
+      const u = new URL(raw);
+      return u.protocol === "https:" && READ_HOSTS.has(u.hostname) ? u.toString() : null;
+    } catch {
+      return null;
+    }
+  };
+
+  r.register({
+    contract: { id: "h.http.read", operation: "http.read", idempotent: true, side_effect: "read", can_verify: true, timeout_ms: 8000 },
+    simulated: false,
+    description: "Re-issue an idempotent HTTPS GET against an allowlisted public host (real network).",
+    async execute(p) {
+      const url = readUrl(p);
+      if (!url) return { ok: false, detail: "Refusing: URL must be https and on the read allowlist." };
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(7000), redirect: "manual" });
+        return { ok: res.ok, detail: `GET ${url} → HTTP ${res.status}` };
+      } catch (err) {
+        return { ok: false, detail: `GET ${url} failed: ${String((err as Error).message ?? err).slice(0, 200)}` };
+      }
+    },
+    async verify(p) {
+      const url = readUrl(p);
+      if (!url) return { state: "unknown", detail: "No allowlisted URL to verify against." };
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(7000), redirect: "manual" });
+        const body = await res.text();
+        return res.ok && body.length > 0
+          ? { state: "completed", detail: `Independent read returned HTTP ${res.status} with ${body.length} bytes.` }
+          : { state: "unknown", detail: `Independent read returned HTTP ${res.status} with ${body.length} bytes.` };
+      } catch (err) {
+        return { state: "unknown", detail: `Independent read failed: ${String((err as Error).message ?? err).slice(0, 200)}` };
+      }
+    },
+  });
+
   return r;
 }
