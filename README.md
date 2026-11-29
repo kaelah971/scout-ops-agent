@@ -29,6 +29,14 @@ The build specification is in [`docs/`](docs) (`01_SCOUT_Product_Idea.pdf` … `
 - Hono for HTTP. Server-rendered console, no client framework.
 - Sprites connector gateway for every provider credential.
 
+## Try it without an account
+
+`https://scout-b65pu.sprites.app/start` — pick an endpoint or paste one. SCOUT performs a **real** HTTPS request, records the run, and when it fails, shows the decision on a page scoped to that run by a signed link. Twelve checks an hour per IP; no token, no signup.
+
+## Recovery handlers without writing code
+
+`/app/handlers` — declare an operation, its side-effect class, whether it is idempotent, a URL to call for recovery, and a URL plus expected response to verify it. That declaration is what the policy engine trusts, so an agent claiming `idempotent write` cannot downgrade a payment. Only `https` to a public host is accepted; loopback, link-local and private ranges are refused, and a handler with no verification endpoint can never be auto-retried.
+
 ## Run it
 
 ```bash

@@ -2,7 +2,7 @@
 
 Everything below runs against the deployed build. No fixtures in `src/`; the failures are real HTTP responses.
 
-**0:00 — Landing.** `https://scout-b65pu.sprites.app` — public page, no token. Counts are rows from Postgres on the Sprite.
+**0:00 — Public sandbox.** `https://scout-b65pu.sprites.app/start` — press "A permission failure". A real request goes out, the run is recorded, and the page shows `BLOCK` with zero attempts. Then "A transient outage": three real retries, then escalation. No login at any point.
 
 **0:10 — Console.** Sign in with the operator token → overview. Point at the chips in the header: Pinecone `on`, assessment `off`, GitHub `off`. "Off means off — nothing is faked."
 
