@@ -72,6 +72,42 @@ The approval was accepted, bound to that exact payload hash, and the execution w
 
 `assessments: [("unavailable","jev")]` — honest. TypeSafe requires paid credits, the managed OpenRouter connector ships with zero prepaid credits (`403 credits_exhausted`), and the code refuses to invent an answer. The policy still reached the right decision without it, which is the design: model output can only add caution.
 
+## Live traffic, no fixtures
+
+The four scenarios above drive **fixtures** for the failing services (`src/sim.ts`) so the demo is reproducible. To check that SCOUT is not just a fixture player, `examples/live-agent.ts` calls real public endpoints:
+
+```
+▶ baseline: a real 200 from GitHub  https://api.github.com/zen
+   agent saw HTTP 200 (43 bytes)
+   ✓ run completed; nothing for SCOUT to repair
+
+▶ real 403: permission error at httpbin  https://httpbin.org/status/403
+   agent saw HTTP 403 (0 bytes)
+   ✗ the step failed → incident inc_98573e21a58e4fc7
+   → SCOUT: policy BLOCK · blocked (do not continue)
+
+▶ real 503: transient failure at httpbin  https://httpbin.org/status/503
+   agent saw HTTP 503 (0 bytes)
+   ✗ the step failed → incident inc_fd2fecef4217407c
+   → SCOUT: policy REQUIRE_APPROVAL · awaiting approval (do not continue)
+```
+
+And the record shows the retries were real HTTP requests, not a loop over a fake:
+
+```
+inc_fd2fecef4217407c  simulated: false  decision: AUTO_RETRY → REQUIRE_APPROVAL
+  execute | failed | GET https://httpbin.org/status/503 → HTTP 503
+  execute | failed | GET https://httpbin.org/status/503 → HTTP 503
+  execute | failed | GET https://httpbin.org/status/503 → HTTP 503
+
+inc_98573e21a58e4fc7  simulated: false  decision: BLOCK
+  attempts: none — a 403 cannot be fixed by trying again
+```
+
+The handler behind it (`http.read`) refuses anything that is not `https` on an allowlisted host (`api.github.com`, `httpbin.org`), takes the URL from the operation's declared args rather than from error text, and does not follow redirects. `test/handlers.test.ts` covers the refusals.
+
+What is still a fixture, and why: the payment provider and the CRM in the four demo scenarios. A real charge needs a real merchant account, and a real CRM 403 needs a real tenant. Those two prove policy behaviour, not integration — which is why the live run above exists.
+
 ## Not verified
 
 - Cross-Sprite `exec` / `checkpoint` against `scout-target` (needs `SPRITE_TOKEN`).

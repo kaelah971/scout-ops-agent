@@ -10,6 +10,7 @@ Status values: planned → implemented → demonstrated → verified. Nothing is
 | Payment timeout, no duplicate | demonstrated | e2e "payment timeout"; demo: 1 charge, 1 provider call | Needs a verification handler |
 | 403 blocked | demonstrated | e2e "scenario 403" | — |
 | Malicious payload treated as data | demonstrated | e2e "malicious payload": 0 executions | — |
+| Real-network recovery (no fixtures) | verified | `examples/live-agent.ts`: a real 403 from httpbin → `BLOCK` with no attempts; a real 503 → three real GETs, then escalation. `simulated: false` on both incidents | Only allowlisted hosts (`api.github.com`, `httpbin.org`); payment/CRM remain fixtures |
 | Approval bound to payload hash / single use | implemented, tested | e2e "approval bound to payload hash" | Single admin token, not per-user auth |
 | Evidence Passport (JSON + Markdown) | implemented, tested | `/v1/incidents/:id/passport` | — |
 | Redaction before storage | implemented, tested | e2e "redaction" | Pattern-based; can miss novel secret formats |
