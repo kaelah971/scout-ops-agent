@@ -7,6 +7,8 @@ import { openDb, ensureProject } from "./db.ts";
 import { defaultRegistry } from "./handlers.ts";
 import { adaptersFromEnv } from "./adapters/index.ts";
 import { createApp } from "./app.ts";
+import { renderDemoPage } from "./demo-page.ts";
+import { POLICY_VERSION } from "./policy.ts";
 
 const env = (k: string, fallback?: string) => {
   const v = process.env[k] ?? fallback;
@@ -30,6 +32,18 @@ const { app } = createApp({ db, registry, adapters }, { adminToken: env("SCOUT_A
 const here = dirname(fileURLToPath(import.meta.url));
 const indexHtml = readFileSync(join(here, "..", "public", "index.html"), "utf8");
 app.get("/", (c) => c.html(indexHtml));
+
+// Public, read-only view. A judge should not need a token to see that this works.
+app.get("/demo", (c) =>
+  c.html(
+    renderDemoPage(db, projectId, {
+      policyVersion: POLICY_VERSION,
+      memory: adapters.memory.configured(),
+      assessor: adapters.assessor.configured(),
+      sprite: adapters.sprite.configured(),
+    }),
+  ),
+);
 
 const port = Number(env("PORT", "8080"));
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
