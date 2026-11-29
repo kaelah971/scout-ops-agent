@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCOUT · strip bay</title>
+<meta name="description" content="SCOUT watches over my other agents and decides whether a retry is safe.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Barlow+Condensed:wght@500;600;700&family=Martian+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --board:#D9DFDB;      /* strip board, console grey-green */
+  --bay:#C7CFCA;        /* recessed bay */
+  --ink:#14202B;        /* navy ink */
+  --ink-soft:#4A5862;
+  --paper:#F6F3E8;      /* strip paper */
+  --retry:#CFE6C8;      /* green strip: auto retry */
+  --verify:#F1DFA6;     /* buff strip: verify first */
+  --approve:#F3C3B5;    /* salmon strip: needs you */
+  --block:#B9BFC4;      /* grey strip: blocked */
+  --alarm:#B3261E;
+  --ok:#2E6B3A;
+  --display:"Barlow Condensed",system-ui,sans-serif;
+  --body:"Atkinson Hyperlegible",system-ui,sans-serif;
+  --mono:"Martian Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --board:#1A2329;--bay:#121A1F;--ink:#E6ECE8;--ink-soft:#9DAAB2;--paper:#24303A;
+  --retry:#2D4A33;--verify:#53482A;--approve:#5A3129;--block:#3A4248;--alarm:#FF8A80;--ok:#8FD19E;
+}}
+:root[data-theme="dark"]{
+  --board:#1A2329;--bay:#121A1F;--ink:#E6ECE8;--ink-soft:#9DAAB2;--paper:#24303A;
+  --retry:#2D4A33;--verify:#53482A;--approve:#5A3129;--block:#3A4248;--alarm:#FF8A80;--ok:#8FD19E;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--board);color:var(--ink);font:15px/1.5 var(--body);min-height:100vh}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.wrap{max-width:1280px;margin:0 auto;padding:20px 16px 48px}
+
+/* header */
+header{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 28px;border-bottom:2px solid var(--ink);padding-bottom:12px}
+.brand{font:700 44px/0.9 var(--display);letter-spacing:.04em;text-transform:uppercase;margin:0}
+.tag{font-size:14px;color:var(--ink-soft);max-width:34ch;margin:0}
+.lights{display:flex;gap:14px;margin-left:auto;font:600 13px var(--display);letter-spacing:.08em;text-transform:uppercase}
+.light{display:flex;align-items:center;gap:6px}
+.lamp{width:11px;height:11px;border-radius:50%;border:2px solid var(--ink);background:transparent}
+.lamp.on{background:var(--ok);border-color:var(--ok)}
+.counts{display:flex;flex-wrap:wrap;gap:6px 22px;margin:12px 0 18px;font:400 12px var(--mono);color:var(--ink-soft)}
+.counts b{color:var(--ink);font-weight:600}
+.counts .needs b{color:var(--alarm)}
+
+/* layout */
+main{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:22px;align-items:start}
+@media (max-width:860px){main{grid-template-columns:1fr}}
+h2{font:600 15px var(--display);letter-spacing:.12em;text-transform:uppercase;margin:0 0 8px;color:var(--ink-soft)}
+
+/* signature: the strip bay */
+.bay{background:var(--bay);padding:10px;border-radius:3px;box-shadow:inset 0 2px 0 rgba(0,0,0,.12)}
+.strip{display:grid;grid-template-columns:8px 1fr auto;width:100%;text-align:left;border:0;padding:0;margin:0 0 6px;background:var(--paper);
+  cursor:pointer;border-radius:2px;box-shadow:0 1px 0 rgba(0,0,0,.18);transition:transform .12s ease}
+.strip:hover{transform:translateX(4px)}
+.strip[aria-current="true"]{transform:translateX(10px);box-shadow:-4px 0 0 var(--ink),0 1px 0 rgba(0,0,0,.18)}
+.strip .edge{border-radius:2px 0 0 2px}
+.strip .main{padding:8px 10px;min-width:0}
+.strip .op{font:600 13px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.strip .meta{font:400 11px var(--mono);color:var(--ink-soft)}
+.strip .stamp{align-self:center;margin-right:10px;font:700 14px var(--display);letter-spacing:.06em;text-transform:uppercase;
+  padding:2px 7px;border:2px solid currentColor;border-radius:2px;transform:rotate(-3deg);white-space:nowrap}
+.s-AUTO_RETRY{background:var(--retry)} .s-VERIFY_FIRST{background:var(--verify)}
+.s-REQUIRE_APPROVAL{background:var(--approve)} .s-BLOCK{background:var(--block)} .s-NONE{background:var(--paper)}
+.sim{background-image:repeating-linear-gradient(135deg,transparent 0 6px,rgba(20,32,43,.07) 6px 8px)}
+.empty{padding:18px;font-size:14px;color:var(--ink-soft)}
+.empty code{font:12px var(--mono);display:block;margin-top:8px;white-space:pre-wrap;color:var(--ink)}
+
+/* detail */
+.panel{background:var(--paper);border-radius:3px;padding:18px 20px;box-shadow:0 1px 0 rgba(0,0,0,.18)}
+.title{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-bottom:4px}
+.title h3{font:700 30px/1 var(--display);letter-spacing:.02em;margin:0;word-break:break-word}
+.status{font:600 12px var(--mono);text-transform:uppercase}
+.simbanner{font:700 12px var(--display);letter-spacing:.14em;text-transform:uppercase;padding:4px 8px;margin:8px 0;border:2px dashed var(--ink);display:inline-block}
+.route{list-style:none;padding:0;margin:16px 0 6px;display:grid;grid-template-columns:repeat(6,1fr);gap:0}
+@media (max-width:560px){.route{grid-template-columns:repeat(3,1fr);row-gap:14px}}
+.route li{position:relative;padding-top:20px;font:600 12px var(--display);letter-spacing:.08em;text-transform:uppercase}
+.route li::before{content:"";position:absolute;top:4px;left:0;width:12px;height:12px;border-radius:50%;border:2px solid var(--ink);background:var(--paper);z-index:1}
+.route li::after{content:"";position:absolute;top:9px;left:12px;right:0;height:2px;background:var(--ink-soft)}
+.route li:last-child::after{display:none}
+.route li.done::before{background:var(--ink)}
+.route li.na::before{border-style:dashed;border-color:var(--ink-soft)}
+.route li.bad::before{background:var(--alarm);border-color:var(--alarm)}
+.route small{display:block;font:400 10px var(--mono);letter-spacing:0;text-transform:none;color:var(--ink-soft);margin-top:2px}
+section.block{border-top:1px solid color-mix(in srgb,var(--ink) 25%,transparent);padding-top:12px;margin-top:14px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media (max-width:640px){.two{grid-template-columns:1fr}}
+ul.plain{margin:0;padding-left:18px}
+.mono{font:12px/1.6 var(--mono)}
+.reasons li{margin-bottom:4px}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;font:12px var(--mono)}
+.kv dt{color:var(--ink-soft)} .kv dd{margin:0;word-break:break-all}
+.approval{border:2px solid var(--ink);padding:14px;margin-top:10px;background:var(--approve)}
+.approval h4{font:700 20px var(--display);margin:0 0 6px;text-transform:uppercase;letter-spacing:.04em}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btn{border:2px solid var(--ink);background:var(--paper);padding:7px 14px;border-radius:2px;cursor:pointer;font-weight:700}
+.btn.primary{background:var(--ink);color:var(--paper)}
+.btn:disabled{opacity:.5;cursor:wait}
+.timeline{list-style:none;margin:0;padding:0;font:12px var(--mono)}
+.timeline li{display:grid;grid-template-columns:2.2em 1fr auto;gap:8px;padding:3px 0;border-bottom:1px dotted color-mix(in srgb,var(--ink) 25%,transparent)}
+.timeline .failed{color:var(--alarm);font-weight:600}
+.links a{color:var(--ink);font-weight:700;margin-right:14px}
+.err{color:var(--alarm);font-size:13px;margin-top:6px}
+
+/* sign-in */
+.gate{max-width:420px;margin:12vh auto;background:var(--paper);padding:24px;border-radius:3px}
+.gate input{width:100%;padding:9px;border:2px solid var(--ink);border-radius:2px;background:var(--board);margin:8px 0 12px;font-family:var(--mono);font-size:13px}
+@media (prefers-reduced-motion:reduce){.strip{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap" id="root"></div>
+<script>
+const $root = document.getElementById("root");
+const store = {
+  get(k){ try { return sessionStorage.getItem(k); } catch { return null; } },
+  set(k,v){ try { sessionStorage.setItem(k,v); } catch {} },
+  del(k){ try { sessionStorage.removeItem(k); } catch {} },
+};
+let token = store.get("scout_admin");
+let selected = null, timer = null, lastDetail = null;
+
+// Safe element builder: all data goes through textContent.
+function h(tag, attrs, ...kids){
+  const el = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs||{})){
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+async function api(path, init={}){
+  const r = await fetch("/v1"+path, {...init, headers:{authorization:"Bearer "+token,"content-type":"application/json"}});
+  if (r.status === 401){ store.del("scout_admin"); token=null; gate("That token was not accepted. Paste the admin token again."); throw new Error("unauthorized"); }
+  const body = await r.json().catch(()=>({}));
+  if (!r.ok) throw new Error(body.error || ("HTTP "+r.status));
+  return body;
+}
+
+function gate(msg){
+  clearInterval(timer);
+  const input = h("input",{type:"password",id:"tok",autocomplete:"off","aria-label":"Admin token"});
+  $root.replaceChildren(h("form",{class:"gate",onsubmit:(e)=>{e.preventDefault(); token=input.value.trim(); if(!token) return; store.set("scout_admin",token); boot();}},
+    h("p",{class:"brand"},"Scout"),
+    h("p",{},"Open the strip bay with your admin token (SCOUT_ADMIN_TOKEN)."),
+    input,
+    msg ? h("p",{class:"err",role:"alert"},msg) : null,
+    h("button",{class:"btn primary",type:"submit"},"Open strip bay")));
+  input.focus();
+}
+
+const STAMP = {AUTO_RETRY:"Retry",VERIFY_FIRST:"Verify",REQUIRE_APPROVAL:"Needs you",BLOCK:"Blocked"};
+const STATUS = {
+  open:"Recorded", assessing:"Assessing", recovering:"Recovering", verifying:"Verifying",
+  recovered:"Recovered and verified", resolved_no_retry:"Resolved: already done, no retry",
+  awaiting_approval:"Waiting for your decision", blocked:"Blocked: retry would not help",
+  rejected:"You rejected the action", recovery_failed:"Recovery failed", recovery_unavailable:"Recovery unavailable",
+  outcome_unknown:"Outcome unknown: not marked recovered",
+};
+function decisionOf(inc, d){
+  if (d && d.proposals.length) return d.proposals[d.proposals.length-1].outcome;
+  if (inc.status === "blocked") return "BLOCK";
+  if (inc.status === "awaiting_approval") return "REQUIRE_APPROVAL";
+  return null;
+}
+const ago = (iso)=>{ const s=(Date.now()-new Date(iso))/1000; return s<60?Math.round(s)+"s ago":s<3600?Math.round(s/60)+"m ago":new Date(iso).toLocaleString(); };
+
+async function boot(){
+  $root.replaceChildren(h("p",{class:"empty"},"Loading strip bay…"));
+  await refresh();
+  clearInterval(timer); timer = setInterval(refresh, 2500);
+}
+
+async function refresh(){
+  let ov, incidents, integ, agents;
+  try {
+    [ov, incidents, integ, agents] = await Promise.all([api("/overview"), api("/incidents"), api("/integrations"), api("/agents")]);
+  } catch(e){ if (e.message!=="unauthorized") console.warn(e); return; }
+  if (!selected && incidents.length) selected = incidents[0].id;
+  let detail = null;
+  if (selected){ try { detail = await api("/incidents/"+encodeURIComponent(selected)); } catch {} }
+  lastDetail = detail;
+  render(ov, incidents, integ, agents, detail);
+}
+
+function render(ov, incidents, integ, agents, d){
+  const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
+  const light = (name, on) => h("span",{class:"light",title: on?name+" connected":name+" not configured"}, h("span",{class:"lamp"+(on?" on":"")}), name);
+  const head = h("header",{},
+    h("h1",{class:"brand"},"Scout"),
+    h("p",{class:"tag"},"My personal ops agent. It watches my other agents and decides whether a retry is safe."),
+    h("div",{class:"lights","aria-label":"Integrations"}, light("Sprite",integ.sprite.configured), light("Jev",integ.jev.configured), light("Pinecone",integ.pinecone.configured)));
+  const counts = h("div",{class:"counts"},
+    h("span",{},h("b",{},ov.agents)," agents"),
+    h("span",{},h("b",{},ov.runs)," runs"),
+    h("span",{},h("b",{},ov.incidents)," incidents"),
+    h("span",{},h("b",{},ov.recovered)," recovered"),
+    h("span",{class: ov.awaiting_approval?"needs":""},h("b",{},ov.awaiting_approval)," waiting on you"),
+    h("span",{},h("b",{},ov.blocked)," blocked"),
+    agents.length ? h("span",{},"agents: ", agents.map(a=>a.id+" ("+(a.runtime_type||"?")+")").join(", ")) : null);
+
+  const bay = h("div",{class:"bay",role:"list","aria-label":"Incident strips"});
+  if (!incidents.length){
+    bay.append(h("div",{class:"empty"},"No incidents yet. Run the demo agent to send a failing run:",
+      h("code",{},"SCOUT_URL="+location.origin+" SCOUT_PROJECT_KEY=… node examples/demo-agent.ts all")));
+  }
+  for (const inc of incidents){
+    const dec = (d && d.incident.id===inc.id) ? decisionOf(inc,d) : decisionOf(inc,null);
+    const [op, cls, code] = (inc.error_signature||"").split(":");
+    const strip = h("button",{class:"strip s-"+(dec||"NONE")+(inc.simulated?" sim":""),role:"listitem","data-id":inc.id,
+      "aria-current": inc.id===selected ? "true" : "false",
+      onclick:()=>{ selected=inc.id; refresh(); }},
+      h("span",{class:"edge",style:"background:var(--ink)"}),
+      h("span",{class:"main"}, h("div",{class:"op"},op||"unknown"),
+        h("div",{class:"meta"}, [cls, code].filter(Boolean).join(" ")+" · "+ago(inc.created_at)+(inc.simulated?" · simulated":""))),
+      h("span",{class:"stamp"}, dec ? STAMP[dec] : (STATUS[inc.status]||inc.status)));
+    bay.append(strip);
+  }
+
+  const right = d ? detailView(d) : h("div",{class:"panel"},h("p",{class:"empty"},"Pick a strip to see what happened, what Scout decided and why."));
+  $root.replaceChildren(head, counts, h("main",{}, h("div",{},h("h2",{},"Incident strips"),bay), h("div",{},h("h2",{},"Incident"),right)));
+  if (focusId){ const el = $root.querySelector('[data-id="'+CSS.escape(focusId)+'"]'); if (el) el.focus(); }
+}
+
+function detailView(d){
+  const inc = d.incident, ev = d.failure_event || {};
+  const asm = d.assessments[d.assessments.length-1];
+  const memQ = d.memory.filter(m=>m.kind!=="upsert"), memU = d.memory.find(m=>m.kind==="upsert");
+  const last = d.proposals[d.proposals.length-1];
+  const execs = d.attempts.filter(a=>a.kind==="execute"), vers = d.attempts.filter(a=>a.kind==="verify");
+  const st = (cls, label, note) => h("li",{class:cls},label,h("small",{},note));
+  const route = h("ol",{class:"route","aria-label":"Incident pipeline"},
+    st("done","Recorded", ev.event_type ? "event stored" : "—"),
+    asm ? st(asm.status==="answered"?"done":"na","Jev", asm.status) : st("na","Jev","pending"),
+    st(memQ.some(m=>m.status!=="unavailable")?"done":"na","Memory", memQ.length? (memQ.some(m=>m.status!=="unavailable")? memQ.filter(m=>m.kind==="hit").length+" similar":"unavailable") : "pending"),
+    st(last?"done":"na","Policy", last? last.outcome.replace("_"," ").toLowerCase() : "pending"),
+    st(execs.some(a=>a.result==="success")?"done":execs.length?"bad":"na","Action", execs.length? execs.length+" run, "+(execs.at(-1).result): "none"),
+    st(vers.some(a=>a.result==="completed")?"done":vers.length?"bad":"na","Verified", vers.length? vers.at(-1).result.replace("_"," ") : "not yet"));
+
+  const diag = inc.diagnosis || {observed_facts:[],hypotheses:[]};
+  const steps = h("ol",{class:"timeline"}, d.steps.map(s=>h("li",{}, h("span",{},"#"+(s.sequence??"?")), h("span",{class:s.status==="failed"?"failed":""}, s.name||s.id), h("span",{}, s.status))));
+
+  const answers = asm && asm.answers ? Object.entries(asm.answers).filter(([k,v])=>v!=null && k!=="note") : [];
+  const jev = h("div",{}, h("h2",{},"Jev assessment (advice only)"),
+    !asm ? h("p",{class:"mono"},"Pending.") :
+    asm.status!=="answered" ? h("p",{class:"mono"}, "Unavailable. "+(asm.answers?.note||"")+" Policy decided on its own rules.") :
+    h("dl",{class:"kv"}, answers.map(([k,v])=>[h("dt",{},k.replaceAll("_"," ")),h("dd",{},String(v))])));
+  const mem = h("div",{}, h("h2",{},"Similar incidents (evidence, not permission)"),
+    !memQ.length ? h("p",{class:"mono"},"Pending.") :
+    memQ.every(m=>m.status==="unavailable") ? h("p",{class:"mono"},"Unavailable. "+(memQ[0].detail?.note||"")) :
+    h("ul",{class:"plain mono"}, memQ.filter(m=>m.kind==="hit").map(m=>h("li",{}, "["+m.status+"] "+(m.detail?.summary||m.vector_id))).concat(memQ.some(m=>m.kind==="hit")?[]:[h("li",{},"No similar incidents yet.")])),
+    memU ? h("p",{class:"mono"},"Saved to memory as: "+memU.status) : null);
+
+  const policy = h("section",{class:"block"}, h("h2",{},"Policy decisions"),
+    d.proposals.map(p=>h("div",{style:"margin-bottom:10px"},
+      h("div",{class:"mono"}, h("b",{},p.outcome)," · risk "+p.risk+" · "+p.status+" · handler "+(p.handler_id||"none")),
+      h("ul",{class:"plain reasons"}, (p.reasons||[]).map(r=>h("li",{},r))))));
+
+  const pending = d.proposals.find(p=>p.status==="awaiting_approval");
+  const approval = pending ? approvalCard(inc, pending) : null;
+
+  const attempts = h("section",{class:"block"}, h("h2",{},"Actions and verification"),
+    d.attempts.length ? h("ul",{class:"plain mono"}, d.attempts.map(a=>h("li",{}, a.kind+" · "+a.result+" · "+(a.detail||"")))) : h("p",{class:"mono"},"Nothing executed."));
+
+  const msg = ev.error?.message;
+  return h("article",{class:"panel","aria-live":"polite"},
+    h("div",{class:"title"}, h("h3",{}, ev.operation?.name || "unknown operation"), h("span",{class:"status"}, STATUS[inc.status]||inc.status)),
+    inc.simulated ? h("div",{class:"simbanner"},"Simulated test event") : null,
+    h("div",{class:"mono"}, "run "+inc.run_id+" · agent "+(ev.agent_id||"?")+" · "+(ev.runtime?.type||"runtime unknown")),
+    route,
+    approval,
+    h("section",{class:"block two"},
+      h("div",{}, h("h2",{},"Observed"), h("ul",{class:"plain"}, diag.observed_facts.map(f=>h("li",{},f)))),
+      h("div",{}, h("h2",{},"Hypotheses (unverified)"), h("ul",{class:"plain"}, diag.hypotheses.map(f=>h("li",{},f))),
+        msg ? h("p",{class:"mono",style:"margin-top:8px"}, "Error text as reported (treated as data): ", h("q",{},msg)) : null)),
+    h("section",{class:"block two"}, jev, mem),
+    policy,
+    attempts,
+    h("section",{class:"block two"}, h("div",{}, h("h2",{},"Run timeline"), steps),
+      h("div",{class:"links"}, h("h2",{},"Evidence passport"),
+        h("a",{href:"#",onclick:(e)=>{e.preventDefault();downloadPassport(inc.id,"md");}},"Download (.md)"),
+        h("a",{href:"#",onclick:(e)=>{e.preventDefault();downloadPassport(inc.id,"json");}},"Download (.json)"))));
+}
+
+function approvalCard(inc, p){
+  const pl = p.payload?.payload || {};
+  const err = h("p",{class:"err",role:"alert"});
+  const act = async (decision, btn) => {
+    btn.disabled = true; err.textContent = "";
+    try {
+      const r = await api("/incidents/"+encodeURIComponent(inc.id)+"/approve",{method:"POST",body:JSON.stringify({proposal_id:p.id,payload_hash:p.payload_hash,decision,approver:"owner"})});
+      err.textContent = decision==="approve" ? "Approved. Result: "+(STATUS[r.status]||r.status) : decision==="reject" ? "Rejected." : "Kept paused.";
+      refresh();
+    } catch(e){ err.textContent = e.message; btn.disabled = false; }
+  };
+  const b = (label, decision, cls) => { const el = h("button",{class:"btn"+(cls?" "+cls:""),type:"button"},label); el.addEventListener("click",()=>act(decision,el)); return el; };
+  return h("div",{class:"approval",role:"region","aria-label":"Approval needed"},
+    h("h4",{},"Scout needs your decision"),
+    h("p",{style:"margin:0 0 8px"}, "If you approve, Scout runs exactly this once, then checks the result independently. Nothing from the error message is used."),
+    h("dl",{class:"kv"},
+      h("dt",{},"handler"),h("dd",{},p.handler_id||"none"),
+      h("dt",{},"operation"),h("dd",{},pl.operation||"?"),
+      pl.idempotency_key ? [h("dt",{},"idempotency key"),h("dd",{},pl.idempotency_key)] : null,
+      h("dt",{},"risk"),h("dd",{},p.risk),
+      h("dt",{},"action hash"),h("dd",{},p.payload_hash.slice(0,16)+"…"),
+      h("dt",{},"expires"),h("dd",{},p.expires_at? new Date(p.expires_at).toLocaleTimeString() : "—")),
+    h("div",{class:"btns"}, b("Approve and run","approve","primary"), b("Reject","reject"), b("Keep paused","keep_paused")),
+    err);
+}
+
+async function downloadPassport(id, fmt){
+  const r = await fetch("/v1/incidents/"+encodeURIComponent(id)+"/passport"+(fmt==="md"?"?format=md":""),{headers:{authorization:"Bearer "+token}});
+  const blob = await r.blob();
+  const a = h("a",{href:URL.createObjectURL(blob),download:"evidence-passport-"+id+"."+(fmt==="md"?"md":"json")});
+  document.body.append(a); a.click(); a.remove();
+}
+
+token ? boot() : gate();
+</script>
+</body>
+</html>
