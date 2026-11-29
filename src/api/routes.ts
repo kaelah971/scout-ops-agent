@@ -9,6 +9,10 @@ import type { HandlerRegistry } from "../handlers/registry.ts";
 import { POLICY_VERSION, DEFAULT_RULES } from "../policy.ts";
 import { incidentDetail, passportJson, passportMarkdown } from "../evidence.ts";
 import { SESSION_COOKIE, issueSession, verifySession, bearer, projectForKey, issueProjectKey, safeEqual } from "./auth.ts";
+import { createHmac, randomUUID } from "node:crypto";
+import { isReadAllowed } from "../handlers/registry.ts";
+import { handlerFromConfig, safeEndpoint, type HandlerConfigRow } from "../handlers/config.ts";
+import { newId } from "../domain/ids.ts";
 import * as ui from "../web/pages.ts";
 
 export interface AppDeps {
@@ -37,6 +41,52 @@ export function createApp(deps: AppDeps) {
     return chain;
   };
   const idle = () => chain;
+
+  // Public sandbox: anyone can watch one real request. Rate limited, and the result is
+  // reachable only through a signed link for that run.
+  const recent = new Map<string, number[]>();
+  const rateLimited = (ip: string) => {
+    const now = Date.now();
+    const keep = (recent.get(ip) ?? []).filter((t) => now - t < 60 * 60 * 1000);
+    if (keep.length >= 12) return true;
+    keep.push(now);
+    recent.set(ip, keep);
+    return false;
+  };
+  const signRun = (runId: string) => `${runId}.${createHmac("sha256", adminToken).update(`run:${runId}`).digest("base64url")}`;
+  const readRunToken = (token: string) => {
+    const i = token.lastIndexOf(".");
+    if (i < 1) return null;
+    const runId = token.slice(0, i);
+    const sig = token.slice(i + 1);
+    const expect = createHmac("sha256", adminToken).update(`run:${runId}`).digest("base64url");
+    return safeEqual(sig, expect) ? runId : null;
+  };
+
+  const addHandlerRow = async (b: Record<string, string>) => {
+    const executeUrl = safeEndpoint(String(b.execute_url ?? ""));
+    if (!executeUrl) return { error: "execute URL must be https to a public host" };
+    if (!/^[a-z0-9][a-z0-9_.-]{1,60}$/i.test(String(b.operation ?? ""))) return { error: "operation must look like service.action" };
+    const verifyUrl = b.verify_url ? safeEndpoint(String(b.verify_url)) : null;
+    if (b.verify_url && !verifyUrl) return { error: "verify URL must be https to a public host" };
+    let expect: unknown = { status: [200] };
+    try {
+      expect = b.verify_expect ? JSON.parse(String(b.verify_expect)) : expect;
+    } catch {
+      return { error: 'verification expectation must be JSON, e.g. {"status":[200]}' };
+    }
+    if (registry.has(String(b.operation))) return { error: `a built-in handler already owns ${b.operation}` };
+    const id = newId("hcfg");
+    await db.query(
+      `insert into handler_configs (id, project_id, operation, side_effect, idempotent, timeout_ms, execute_url, execute_method, verify_url, verify_expect, description)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [id, projectId, b.operation, b.side_effect ?? "write", b.idempotent === "true", Number(b.timeout_ms ?? 8000), executeUrl, b.execute_method ?? "POST", verifyUrl, JSON.stringify(expect), b.description ?? null],
+    );
+    const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1", [id]);
+    const h = row ? handlerFromConfig(row) : null;
+    if (h) registry.set(h);
+    return { id };
+  };
 
   const app = new Hono<{ Variables: Vars }>();
   const integrations = () => ({
@@ -171,6 +221,20 @@ export function createApp(deps: AppDeps) {
     return r.ok ? c.json(r) : c.json({ error: r.error }, r.code as any);
   });
   api.get("/handlers", (c) => c.json(registry.list()));
+  api.get("/handlers/config", async (c) => c.json(await db.query("select * from handler_configs where project_id = $1 order by created_at desc", [projectId])));
+  api.post("/handlers/config", async (c) => {
+    const b = (await c.req.json().catch(() => ({}))) as Record<string, string>;
+    const r = await addHandlerRow(b);
+    if (r.error) return c.json({ error: r.error }, 400);
+    return c.json({ ok: true, id: r.id }, 201);
+  });
+  api.delete("/handlers/config/:id", async (c) => {
+    const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
+    if (!row) return c.json({ error: "not found" }, 404);
+    await db.query("delete from handler_configs where id = $1", [row.id]);
+    if (registry.forOperation(row.operation)?.contract.id === `cfg:${row.id}`) registry.remove(row.operation);
+    return c.json({ ok: true });
+  });
   api.get("/policies", (c) => c.json({ version: POLICY_VERSION, rules: DEFAULT_RULES, approval_ttl_ms: APPROVAL_TTL_MS }));
   api.get("/integrations", (c) => c.json(integrations()));
   api.get("/keys", async (c) => c.json(await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id = $1 order by created_at desc", [projectId])));
@@ -184,6 +248,79 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: true });
   });
   app.route("/v1", api);
+
+  // ---------- public sandbox ----------
+  const TARGETS = [
+    { url: "https://api.github.com/zen", label: "A healthy endpoint", why: "200" },
+    { url: "https://httpbin.org/status/403", label: "A permission failure", why: "403" },
+    { url: "https://httpbin.org/status/503", label: "A transient outage", why: "503" },
+  ];
+  app.get("/start", (c) => c.html(ui.startPage({ targets: TARGETS })));
+
+  app.post("/start/try", async (c) => {
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "anon";
+    if (rateLimited(ip)) return c.html(ui.startPage({ targets: TARGETS, error: "That is 12 checks in an hour. Give it a minute." }), 429);
+    const form = await c.req.parseBody();
+    const raw = String(form.url ?? "").trim();
+    if (!/^https:\/\//i.test(raw)) return c.html(ui.startPage({ targets: TARGETS, error: "Only https URLs." }), 400);
+
+    const runId = `run_sbx_${randomUUID().slice(0, 8)}`;
+    const stamp = () => new Date().toISOString();
+    const agentId = "sandbox-visitor";
+    const host = new URL(raw).host;
+    const op = { name: "http.read", service: host, idempotent: true, side_effect: "read" as const };
+    const common = { agent_id: agentId, run_id: runId, runtime: { type: "other" as const, ref: "public-sandbox" }, simulated: false };
+
+    await ingest(db, projectId, { schema_version: "1", event_id: randomUUID(), occurred_at: stamp(), event_type: "run_started", ...common });
+    await ingest(db, projectId, { schema_version: "1", event_id: randomUUID(), occurred_at: stamp(), event_type: "step_started", step_id: "check", sequence: 1, operation: op, ...common });
+
+    let status = 0;
+    let detail = "";
+    try {
+      const res = await fetch(raw, { redirect: "manual", signal: AbortSignal.timeout(12_000) });
+      status = res.status;
+      detail = `HTTP ${status}`;
+    } catch (err) {
+      detail = String((err as Error).message ?? err).slice(0, 200);
+    }
+
+    if (status >= 200 && status < 300) {
+      await ingest(db, projectId, { schema_version: "1", event_id: randomUUID(), occurred_at: stamp(), event_type: "step_completed", step_id: "check", sequence: 1, operation: op, ...common });
+      await ingest(db, projectId, { schema_version: "1", event_id: randomUUID(), occurred_at: stamp(), event_type: "run_completed", ...common });
+    } else {
+      const cls = status === 0 ? "timeout" : status === 403 || status === 401 ? "permission" : status === 404 ? "not_found" : status >= 500 ? "http_5xx" : "validation";
+      const r = await ingest(db, projectId, {
+        schema_version: "1",
+        event_id: randomUUID(),
+        occurred_at: stamp(),
+        event_type: "step_failed",
+        step_id: "check",
+        sequence: 1,
+        operation: op,
+        error: { class: cls, http_status: status || undefined, message: `${detail} from ${raw}` },
+        evidence: { safe_metadata: { url: raw } },
+        ...common,
+      });
+      await ingest(db, projectId, { schema_version: "1", event_id: randomUUID(), occurred_at: stamp(), event_type: "run_failed", ...common });
+      if (r.ok && r.incident_id) {
+        await enqueue(r.incident_id);
+        await idle();
+      }
+    }
+    return c.redirect(`/r/${signRun(runId)}`);
+  });
+
+  app.get("/r/:token", async (c) => {
+    const runId = readRunToken(c.req.param("token"));
+    if (!runId) return c.html(ui.startPage({ targets: TARGETS, error: "That link is not valid." }), 404);
+    const run = await db.one("select * from runs where project_id = $1 and external_run_id = $2", [projectId, runId]);
+    if (!run) return c.html(ui.startPage({ targets: TARGETS, error: "That run no longer exists." }), 404);
+    const steps = await db.query("select * from steps where run_id = $1 order by sequence", [run.id]);
+    const incident = await db.one("select * from incidents where run_id = $1 order by created_at desc limit 1", [run.id]);
+    const proposal = incident ? await db.one("select * from proposals where incident_id = $1 order by created_at desc limit 1", [incident.id]) : null;
+    const attempts = proposal ? await db.query("select * from attempts where proposal_id = $1 order by started_at", [proposal.id]) : [];
+    return c.html(ui.sharedRunPage({ run, steps, incident, proposal, attempts }));
+  });
 
   // ---------- console pages ----------
   app.get("/login", (c) => c.html(ui.loginPage()));
@@ -250,6 +387,36 @@ export function createApp(deps: AppDeps) {
       return ui.agentsPage(await chrome(), agents, deps.publicUrl ?? "http://localhost:8080");
     }),
   );
+
+  app.get("/app/handlers", (c) =>
+    page(c, async () =>
+      ui.handlersPage(
+        await chrome(),
+        await db.query("select * from handler_configs where project_id = $1 order by created_at desc", [projectId]),
+        registry.list().filter((h) => !String(h.id).startsWith("cfg:")),
+      ),
+    ),
+  );
+
+  app.post("/app/handlers", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    const form = await c.req.parseBody();
+    const r = await addHandlerRow(Object.fromEntries(Object.entries(form).map(([k, v]) => [k, String(v)])));
+    const configured = await db.query("select * from handler_configs where project_id = $1 order by created_at desc", [projectId]);
+    const builtins = registry.list().filter((h) => !String(h.id).startsWith("cfg:"));
+    if (r.error) return c.html(ui.handlersPage(await chrome(), configured, builtins, r.error), 400);
+    return c.redirect("/app/handlers");
+  });
+
+  app.post("/app/handlers/:id/delete", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
+    if (row) {
+      await db.query("delete from handler_configs where id = $1", [row.id]);
+      if (registry.forOperation(row.operation)?.contract.id === `cfg:${row.id}`) registry.remove(row.operation);
+    }
+    return c.redirect("/app/handlers");
+  });
 
   app.get("/app/incidents", (c) =>
     page(c, async () => {

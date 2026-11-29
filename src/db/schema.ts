@@ -132,6 +132,25 @@ create table if not exists memory_refs (
 );
 create index if not exists memory_incident on memory_refs(incident_id);
 
+-- Recovery handlers declared from the console rather than in code. The contract here is
+-- what the policy engine trusts, so it is the operator's declaration, not the agent's claim.
+create table if not exists handler_configs (
+  id            text primary key,
+  project_id    text not null references projects(id) on delete cascade,
+  operation     text not null,
+  side_effect   text not null,
+  idempotent    boolean not null default false,
+  timeout_ms    int not null default 8000,
+  execute_url   text not null,
+  execute_method text not null default 'POST',
+  verify_url    text,
+  verify_expect jsonb not null default '{"status":[200]}'::jsonb,
+  description   text,
+  disabled      boolean not null default false,
+  created_at    timestamptz not null default now(),
+  unique (project_id, operation)
+);
+
 create table if not exists policies (
   id         text primary key,
   project_id text not null references projects(id) on delete cascade,

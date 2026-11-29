@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { openDb } from "./db/pg.ts";
 import { adaptersFromEnv } from "./adapters/index.ts";
 import { defaultRegistry } from "./handlers/registry.ts";
+import { configuredHandlers } from "./handlers/config.ts";
 import { createApp } from "./api/routes.ts";
 import { newId } from "./domain/ids.ts";
 import { issueProjectKey } from "./api/auth.ts";
@@ -55,6 +56,8 @@ if (!project) {
 
 const adapters = adaptersFromEnv();
 const registry = defaultRegistry({ sprite: adapters.sprite });
+// Handlers declared in the console are part of the registry from boot, not a demo switch.
+for (const h of await configuredHandlers(db, project.id)) if (!registry.has(h.contract.operation)) registry.set(h);
 const publicUrl = process.env.SCOUT_PUBLIC_URL;
 
 const { app } = createApp({

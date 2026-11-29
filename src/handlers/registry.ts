@@ -28,6 +28,17 @@ export class HandlerRegistry {
   forOperation(op: string): RecoveryHandler | null {
     return this.byOp.get(op) ?? null;
   }
+  /** Replace whatever is registered for an operation (used when a console handler changes). */
+  set(h: RecoveryHandler) {
+    this.byOp.set(h.contract.operation, h);
+  }
+  remove(operation: string) {
+    this.byOp.delete(operation);
+  }
+  /** Built-in operations cannot be shadowed by a console declaration. */
+  has(operation: string) {
+    return this.byOp.has(operation);
+  }
   byId(id: string): RecoveryHandler | null {
     for (const h of this.byOp.values()) if (h.contract.id === id) return h;
     return null;
@@ -38,16 +49,20 @@ export class HandlerRegistry {
 }
 
 /** Hosts an idempotent read may be re-issued against. Anything else is refused. */
-const READ_HOSTS = new Set(["api.github.com", "httpbin.org"]);
+const READ_HOSTS = new Set((process.env.SCOUT_READ_HOSTS ?? "api.github.com,httpbin.org").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean));
+
+export function isReadAllowed(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && READ_HOSTS.has(u.hostname);
+  } catch {
+    return false;
+  }
+}
 
 function readUrl(p: HandlerPayload): string | null {
   const raw = typeof p.args?.url === "string" ? p.args.url : "";
-  try {
-    const u = new URL(raw);
-    return u.protocol === "https:" && READ_HOSTS.has(u.hostname) ? u.toString() : null;
-  } catch {
-    return null;
-  }
+  return isReadAllowed(raw) ? new URL(raw).toString() : null;
 }
 
 export function defaultRegistry(deps: { sprite: SpriteRuntime }): HandlerRegistry {

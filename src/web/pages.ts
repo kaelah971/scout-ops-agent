@@ -71,7 +71,7 @@ function shell(title: string, body: string, c?: Chrome) {
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
 <style>${CSS}</style></head><body>
 ${c ? `<header class="top"><span class="brand">SCOUT</span><nav>
-<a href="/app">Overview</a><a href="/app/agents">Agents</a><a href="/app/incidents">Incidents</a><a href="/app/policies">Policy</a><a href="/app/keys">Keys</a>
+<a href="/app">Overview</a><a href="/app/agents">Agents</a><a href="/app/incidents">Incidents</a><a href="/app/handlers">Handlers</a><a href="/app/policies">Policy</a><a href="/app/keys">Keys</a>
 </nav><span style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${chips}
 <a href="/logout" class="mono" style="text-decoration:none">sign out</a></span></header>` : ""}
 <main>${body}</main></body></html>`;
@@ -92,7 +92,7 @@ export function landingPage(opts: { incidents: number; recovered: number; blocke
   <div class="card"><b>${opts.blocked}</b><span>blocked</span></div>
   <div class="card"><b>${opts.waiting}</b><span>awaiting you</span></div>
 </div>
-<p style="margin:22px 0"><a class="btn" href="/app">Open the console</a> <a class="btn ghost" href="https://github.com/kaelah971/scout-ops-agent">Source</a></p>
+<p style="margin:22px 0"><a class="btn" href="/start">Watch a real request</a> <a class="btn ghost" href="/app">Open the console</a> <a class="btn ghost" href="https://github.com/kaelah971/scout-ops-agent">Source</a></p>
 <div class="note">The console needs the operator token. Agents talk to <code>POST /v1/events</code> with a project key.</div>
 <h2>What it will not do</h2>
 <ul style="color:var(--soft);max-width:60ch">
@@ -284,6 +284,103 @@ export function evidencePage(c: Chrome, markdown: string, id: string) {
     `Evidence ${id}`,
     `<h1>Evidence Passport</h1><p class="lede">Generated from stored rows. <a href="/app/evidence/${esc(id)}.md">Download Markdown</a> · <a href="/v1/incidents/${esc(id)}/passport">JSON</a></p>
 <pre>${esc(markdown)}</pre>`,
+    c,
+  );
+}
+
+export function startPage(opts: { targets: { url: string; label: string; why: string }[]; error?: string; result?: { runToken: string; status: string; decision: string | null } }) {
+  const buttons = opts.targets
+    .map(
+      (t) => `<form method="post" action="/start/try" style="margin:0">
+      <input type="hidden" name="url" value="${esc(t.url)}">
+      <button class="btn" type="submit" style="width:100%;text-align:left">
+        <b>${esc(t.label)}</b><br><span class="mono">${esc(t.url)}</span>
+      </button></form>`,
+    )
+    .join("");
+  return shell(
+    "Watch a real request",
+    `<h1>Watch SCOUT handle a real request</h1>
+<p class="lede">Paste a URL or pick one below. SCOUT performs a real HTTPS request, records the run, and when it fails, decides whether recovery is safe. No signup, no token.</p>
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr))">${buttons}</div>
+<form method="post" action="/start/try" style="margin:18px 0">
+  <input type="text" name="url" placeholder="https://your-api.example/health" autocapitalize="off" spellcheck="false">
+  <button class="btn ghost" type="submit" style="margin-top:10px">Check this URL</button>
+</form>
+${opts.error ? `<p class="note" style="border-color:#e2957c;color:#f5c2b2">${esc(opts.error)}</p>` : ""}
+<div class="note">Only allowlisted hosts can be re-requested during recovery (<code>SCOUT_READ_HOSTS</code>). A URL outside it is checked once and then refused — visibly, not silently.</div>
+<h2>What happens next</h2>
+<ul style="color:var(--soft);max-width:62ch">
+<li>A 200 completes the run and records it; nothing to repair.</li>
+<li>A 403 is <b>blocked</b>: retrying cannot fix permissions.</li>
+<li>A 503 is retried with backoff, then escalated to a human instead of looping.</li>
+<li>Every outcome gets an Evidence Passport you can read.</li>
+</ul>`,
+  );
+}
+
+export function sharedRunPage(d: { run: any; steps: any[]; incident: any; proposal: any; attempts: any[] }) {
+  const rows = d.steps
+    .map((s) => `<tr><td class="mono">${s.sequence}</td><td><b>${esc(s.name)}</b></td><td>${pill(s.status)}</td><td class="mono">${esc(String(s.tool ?? ""))}</td></tr>`)
+    .join("");
+  const attempts = d.attempts.map((a: any) => `<li><span class="mono">${esc(a.kind)}</span> → ${esc(a.result)}${a.detail ? ` — ${esc(a.detail)}` : ""}</li>`).join("");
+  return shell(
+    "Run result",
+    `<h1>Run result</h1>
+<dl class="kv">
+  <dt>Status</dt><dd>${pill(d.run.status)}</dd>
+  <dt>URL</dt><dd class="mono">${esc(d.steps[0]?.evidence?.operation?.service ?? "")}</dd>
+  <dt>Started</dt><dd>${when(d.run.started_at)}</dd>
+  ${d.incident ? `<dt>Decision</dt><dd>${esc(d.proposal?.outcome ?? "pending")} · ${esc(String(d.incident.status).replace(/_/g, " "))}</dd>` : ""}
+</dl>
+${d.incident && d.proposal ? `<h2>Why</h2><ul>${(d.proposal.reasons ?? []).map((r: string) => `<li>${esc(r)}</li>`).join("")}</ul>` : `<p class="note">Nothing failed, so there was nothing to recover.</p>`}
+<h2>Attempts</h2>${attempts ? `<ul>${attempts}</ul>` : `<p class="lede">No recovery was attempted.</p>`}
+<h2>Steps</h2><table><thead><tr><th>#</th><th>Step</th><th>Status</th><th>Service</th></tr></thead><tbody>${rows}</tbody></table>
+<div class="note">This page is public and tied to this run only. The full console, other runs and every credential stay behind the operator token.</div>`,
+  );
+}
+
+export function handlersPage(c: Chrome, configured: any[], builtins: any[], error?: string) {
+  const rows = configured
+    .map(
+      (h) => `<tr><td><b>${esc(h.operation)}</b><div class="mono">${esc(h.description ?? "")}</div></td>
+<td>${esc(h.side_effect)} · ${h.idempotent ? "idempotent" : "not idempotent"}</td>
+<td class="mono">${esc(new URL(h.execute_url).host)}${esc(new URL(h.execute_url).pathname)}</td>
+<td class="mono">${h.verify_url ? `${esc(new URL(h.verify_url).host)}${esc(new URL(h.verify_url).pathname)}` : "—"}</td>
+<td><form class="inline" method="post" action="/app/handlers/${esc(h.id)}/delete"><button class="btn ghost" type="submit">Remove</button></form></td></tr>`,
+    )
+    .join("");
+  const built = builtins
+    .map((h) => `<tr><td><b>${esc(h.operation)}</b><div class="mono">${esc(h.id)}</div></td><td>${esc(h.side_effect)} · ${h.idempotent ? "idempotent" : "not idempotent"}</td><td class="mono">built in</td><td class="mono">${h.has_verification ? "yes" : "no"}</td><td></td></tr>`)
+    .join("");
+  return shell(
+    "Handlers",
+    `<h1>Recovery handlers</h1><p class="lede">SCOUT can only execute what is declared here. That declaration is what the policy engine trusts — not the agent's claim.</p>
+${error ? `<p class="note" style="border-color:#e2957c;color:#f5c2b2">${esc(error)}</p>` : ""}
+${configured.length ? `<table><thead><tr><th>Operation</th><th>Contract</th><th>Execute</th><th>Verify</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">No console handlers yet. Add one below and SCOUT can recover your own operations.</div>`}
+<h2>Add a handler</h2>
+<form method="post" action="/app/handlers">
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+    <label class="mono">operation<br><input type="text" name="operation" placeholder="payments.charge" required autocapitalize="off" spellcheck="false"></label>
+    <label class="mono">side effect<br>
+      <select name="side_effect" style="width:100%;padding:10px;background:#0c1216;color:var(--ink);border:1px solid var(--line);border-radius:3px">
+        <option value="read">read</option><option value="write">write</option><option value="payment">payment</option>
+        <option value="message">message</option><option value="destructive">destructive</option><option value="none">none</option>
+      </select></label>
+    <label class="mono">idempotent<br><select name="idempotent" style="width:100%;padding:10px;background:#0c1216;color:var(--ink);border:1px solid var(--line);border-radius:3px"><option value="false">no</option><option value="true">yes</option></select></label>
+  </div>
+  <p style="margin:14px 0 4px" class="mono">execute URL (called to perform recovery)</p>
+  <input type="text" name="execute_url" placeholder="https://api.example.com/recover" required autocapitalize="off" spellcheck="false">
+  <p style="margin:14px 0 4px" class="mono">verify URL (called to check the state — leave empty if it cannot be checked)</p>
+  <input type="text" name="verify_url" placeholder="https://api.example.com/charges/{idempotency_key}" autocapitalize="off" spellcheck="false">
+  <p style="margin:14px 0 4px" class="mono">verification expects</p>
+  <input type="text" name="verify_expect" value='{"status":[200]}' autocapitalize="off" spellcheck="false">
+  <p style="margin:14px 0 4px" class="mono">description</p>
+  <input type="text" name="description" placeholder="Charge lookup by idempotency key" autocapitalize="off" spellcheck="false">
+  <p style="margin:16px 0 0"><button class="btn" type="submit">Add handler</button></p>
+</form>
+<h2>Built in</h2><table><thead><tr><th>Operation</th><th>Contract</th><th>Source</th><th>Verify</th><th></th></tr></thead><tbody>${built}</tbody></table>
+<div class="note">Only <code>https</code> to a public host. Loopback and link-local addresses are refused, and a handler without a verification endpoint can never be auto-retried.</div>`,
     c,
   );
 }

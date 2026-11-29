@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { openDb, type DB } from "../src/db/pg.ts";
 import { createApp } from "../src/api/routes.ts";
-import { HandlerRegistry, type RecoveryHandler } from "../src/handlers/registry.ts";
+import { HandlerRegistry, defaultRegistry, type RecoveryHandler } from "../src/handlers/registry.ts";
 import { UnavailableAssessor, UnavailableMemory, UnavailableSprite } from "../src/adapters/index.ts";
 import type { IssueSink } from "../src/adapters/github.ts";
 import type { Adapters } from "../src/adapters/index.ts";
@@ -315,4 +315,93 @@ test("memory: a prior incident is retrieved as evidence with provenance", async 
   assert.ok(Number(hit.score) > 0);
   const upsert = await db.one<any>("select provenance from memory_refs where incident_id = $1 and provenance = 'pinecone:upsert'", [r.incident_id]);
   assert.ok(upsert, "outcome written back to memory");
+});
+
+test("console handler: the operator's declaration overrides the agent's claim", async () => {
+  const { app, idle } = makeApp();
+  const realFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: any) => {
+    calls.push(String(url));
+    return new Response('{"found":true}', { status: 200 });
+  }) as typeof fetch;
+  try {
+    const created = await app.request("/v1/handlers/config", {
+      method: "POST",
+      headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        operation: "payments.charge",
+        side_effect: "payment",
+        idempotent: "false",
+        execute_url: "https://api.example.com/charge",
+        verify_url: "https://api.example.com/ledger",
+        verify_expect: '{"status":[200],"json":{"found":true}}',
+        description: "lookup by idempotency key",
+      }),
+    });
+    assert.equal(created.status, 201);
+
+    // The agent claims a harmless, idempotent write. The handler says payment.
+    const r = await failStep(app, { name: "payments.charge", idempotent: true, side_effect: "write", idempotency_key: "order-9" }, { class: "timeout", http_status: 504 });
+    await idle();
+    const inc = await db.one<any>("select status from incidents where id = $1", [r.incident_id]);
+    assert.equal(inc.status, "resolved_no_retry", "verification found the charge, so no retry");
+    const prop = await db.one<any>("select outcome from proposals where incident_id = $1 order by created_at desc limit 1", [r.incident_id]);
+    assert.equal(prop.outcome, "VERIFY_FIRST");
+    assert.ok(calls.some((u) => u.includes("/ledger")), "verification went to the declared endpoint");
+    assert.ok(!calls.some((u) => u.includes("/charge")), "nothing was charged again");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("console handler: refuses plain http, loopback, link-local and built-in operations", async () => {
+  const { app } = makeApp();
+  const post = (body: Record<string, string>) =>
+    app.request("/v1/handlers/config", { method: "POST", headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const base = { operation: "x.y", side_effect: "read", idempotent: "true" };
+
+  assert.equal((await post({ ...base, execute_url: "http://api.example.com/x" })).status, 400);
+  assert.equal((await post({ ...base, execute_url: "https://169.254.169.254/latest" })).status, 400);
+  assert.equal((await post({ ...base, execute_url: "https://127.0.0.1/x" })).status, 400);
+  assert.equal((await post({ ...base, execute_url: "https://10.0.0.5/x" })).status, 400);
+  // Built-in operations cannot be shadowed, so this needs a registry that owns http.read.
+  {
+    const builtins = defaultRegistry({ sprite: new UnavailableSprite("x") });
+    const withBuiltins = createApp({ db, registry: builtins, adapters: adapters(), adminToken: ADMIN, projectId, sleep: async () => {} });
+    const r = await withBuiltins.app.request("/v1/handlers/config", {
+      method: "POST",
+      headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+      body: JSON.stringify({ ...base, operation: "http.read", execute_url: "https://api.example.com/x" }),
+    });
+    assert.equal(r.status, 400);
+  }
+  assert.equal((await post({ ...base, execute_url: "https://api.example.com/x" })).status, 201);
+  assert.equal(Number((await db.one<{ n: string }>("select count(*) n from handler_configs"))!.n), 1);
+});
+
+test("sandbox: a visitor can watch one real request and gets a signed link", async () => {
+  const { app } = makeApp();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("", { status: 503 })) as typeof fetch;
+  try {
+    const res = await app.request("/start/try", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "url=https://httpbin.org/status/503",
+    });
+    assert.equal(res.status, 302);
+    const loc = res.headers.get("location")!;
+    assert.match(loc, /^\/r\/run_sbx_[A-Za-z0-9_]+\./);
+    const page = await app.request(loc);
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /Run result/);
+    assert.match(html, /REQUIRE_APPROVAL|AUTO_RETRY/);
+    // A tampered signature is refused.
+    const broken = loc.replace(/.$/, "x");
+    assert.equal((await app.request(broken)).status, 404);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
