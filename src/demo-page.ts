@@ -3,7 +3,7 @@
 // no run ids, no incident ids, no error messages, no evidence, no arguments.
 import type { DB } from "./db.ts";
 
-type Row = { status: string; severity: string; error_signature: string; created_at: string; simulated: number };
+type Row = { status: string; severity: string; error_signature: string; created_at: string; simulated: number; decision: string | null };
 
 const SCENARIO_NAMES: Record<string, string> = {
   "weather.fetch:http_5xx:503": "Weather API returned 503",
@@ -43,17 +43,15 @@ export function renderDemoPage(db: DB, projectId: string, opts: { policyVersion:
 
   const rows = db
     .prepare(
-      `SELECT status, severity, error_signature, created_at, simulated FROM incidents
-       WHERE project_id = ? ORDER BY created_at DESC LIMIT 10`,
+      `SELECT i.status, i.severity, i.error_signature, i.created_at, i.simulated,
+              (SELECT p.outcome FROM proposals p WHERE p.incident_id = i.id ORDER BY p.created_at DESC LIMIT 1) AS decision
+       FROM incidents i WHERE i.project_id = ? ORDER BY i.created_at DESC LIMIT 10`,
     )
     .all(projectId) as Row[];
 
-  const decisionFor = (sig: string) =>
-    sig.startsWith("payments.") ? "VERIFY_FIRST" : sig.startsWith("crm.") || sig.includes(":permission:") ? "BLOCK" : sig.startsWith("workspace.") ? "REQUIRE_APPROVAL" : "AUTO_RETRY";
-
   const strips = rows
     .map((r) => {
-      const decision = decisionFor(r.error_signature);
+      const decision = r.decision ?? "AUTO_RETRY";
       const name = SCENARIO_NAMES[r.error_signature] ?? "Other failure";
       const when = new Date(r.created_at).toISOString().slice(5, 16).replace("T", " ");
       return `<li class="strip">
