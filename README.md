@@ -58,7 +58,24 @@ Events go out over HTTPS only, so your agent's host doesn't need an inbound port
 - The audit log is append-only (enforced by the database).
 - If Jev or Pinecone is down, the incident is still recorded and the assessment shows "unavailable". Results are never fabricated.
 
-See [docs/PROOF_LEDGER.md](docs/PROOF_LEDGER.md) for what is verified and what is still planned.
+## Deployed
+
+SCOUT runs on the `scout` Sprite and the agent it watches runs on `scout-target`, so the computer doing the repair is never the one being repaired.
+
+```bash
+# what is running there
+sprite exec -s scout -- sprite-env services get scout
+sprite exec -s scout -- tail -n 20 /.sprite/logs/services/scout.log
+
+# the demo, driven from the other Sprite
+sprite exec -s scout-target --dir /home/sprite/scout \
+  --env SCOUT_URL=https://scout-b65pu.sprites.app,SCOUT_PROJECT_KEY=...,SPRITE_NAME=scout-target \
+  -- node examples/demo-agent.ts all
+```
+
+The service is created with `--http-port 8080`, so the Sprite wakes on a request and the process comes back after a cold boot. Provider calls go through the Sprites **connector gateway**: a custom-API connector for Pinecone and, when it has credits, an OpenRouter connector for the assessment. Neither key exists inside the Sprite.
+
+See [docs/DEPLOY.md](docs/DEPLOY.md) for the exact commands and [docs/PROOF_LEDGER.md](docs/PROOF_LEDGER.md) for what is verified and what is still planned.
 
 ## Layout
 
@@ -68,7 +85,7 @@ src/policy.ts      deterministic safety policy
 src/ingest.ts      validate → redact → dedupe → persist
 src/pipeline.ts    incident → Jev → memory → policy → handler/approval → verify
 src/handlers.ts    the only things SCOUT can execute
-src/adapters/      Jev, Pinecone, Fly Sprite adapters
+src/adapters/      OpenRouter (connector), Jev, Pinecone, Fly Sprite adapters
 src/sim.ts         SIMULATED services for the demo
 sdk/               universal TypeScript SDK
 public/index.html  dashboard (the "strip bay")
