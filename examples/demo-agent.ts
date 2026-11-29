@@ -30,6 +30,24 @@ const arm = (fixture: string) => sim("POST", "/arm", { fixture });
 let active: Run | null = null;
 const start = (id: string) => (active = scout.startRun(id));
 
+// Wait for SCOUT to finish with the incident, then print the decision it reached.
+// Nothing here feeds back into the agent: SCOUT's decision is the point, not ours.
+async function verdict(incidentId: string) {
+  for (let i = 0; i < 20; i++) {
+    const res = await fetch(`${base}/v1/incidents/${incidentId}/outcome`, { headers: auth });
+    if (res.ok) {
+      const d: any = await res.json();
+      if (d.settled) {
+        const bits = [d.decision && `policy ${d.decision}`, String(d.status).replace(/_/g, " ")].filter(Boolean);
+        console.log(`   → SCOUT: ${bits.join(" · ")}${d.agent_may_continue ? " (safe to continue)" : " (do not continue)"}`);
+        return;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  console.log("   → SCOUT: still working (open the dashboard)");
+}
+
 async function scenario(name: string, fn: () => Promise<void>) {
   active = null;
   try {
@@ -37,7 +55,8 @@ async function scenario(name: string, fn: () => Promise<void>) {
     console.log(`✓ ${name}: run completed`);
   } catch (err: any) {
     await (active as Run | null)?.fail();
-    console.log(`✗ ${name}: step failed → incident ${err.scoutIncidentId ?? "(none)"}`);
+    console.log(`✗ ${name}: the step failed (that is the test) → incident ${err.scoutIncidentId ?? "(none)"}`);
+    if (err.scoutIncidentId) await verdict(err.scoutIncidentId);
   }
 }
 

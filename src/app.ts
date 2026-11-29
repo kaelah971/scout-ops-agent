@@ -118,6 +118,29 @@ export function createApp(deps: PipelineDeps, cfg: AppConfig) {
   });
   app.route("/sim", sim);
 
+  // ---- What did SCOUT decide? (agents) -------------------------------------------------
+  // The agent that failed needs to know whether to carry on, stop, or wait for a human.
+  // It gets the verdict and nothing else: no diagnosis, no evidence, no policy internals.
+  app.get("/v1/incidents/:id/outcome", projectAuth, (c) => {
+    const pid = c.get("projectId") as string;
+    const incidentId = c.req.param("id") ?? "";
+    const inc = db.prepare("SELECT id, status, severity, run_id FROM incidents WHERE id = ? AND project_id = ?").get(incidentId, pid) as
+      | { id: string; status: string; severity: string; run_id: string }
+      | undefined;
+    if (!inc) return c.json({ error: "not found" }, 404);
+    const props = db.prepare("SELECT outcome FROM proposals WHERE incident_id = ? ORDER BY created_at").all(inc.id) as { outcome: string }[];
+    const outcome = props.length ? props[props.length - 1].outcome : null;
+    const settled = !["recorded", "diagnosing", "assessing", "recovering", "pending"].includes(inc.status);
+    return c.json({
+      incident_id: inc.id,
+      run_id: inc.run_id,
+      decision: outcome,
+      status: inc.status,
+      settled,
+      agent_may_continue: inc.status === "recovered" || inc.status === "resolved_no_retry",
+    });
+  });
+
   // ---- Dashboard API (admin token) ----
   const api = new Hono<{ Variables: { projectId: string } }>();
   api.use("*", adminAuth);

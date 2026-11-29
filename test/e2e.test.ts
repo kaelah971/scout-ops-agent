@@ -184,6 +184,27 @@ test("tenant isolation: another project's incident is invisible", async () => {
   assert.equal((await s.admin(`/incidents/${incident_id}/passport`)).status, 404);
 });
 
+test("outcome endpoint: the agent gets the verdict, not the evidence", async () => {
+  const { incident_id } = await failStep(s.post, { name: "crm.update_contact", idempotent: true, side_effect: "write" }, { class: "permission", http_status: 403 });
+  await s.idle();
+  const asAgent = (key: string) =>
+    s.app.request(`/v1/incidents/${incident_id}/outcome`, { headers: { authorization: `Bearer ${key}` } });
+
+  const res = await asAgent(KEY);
+  assert.equal(res.status, 200);
+  const o = (await res.json()) as any;
+  assert.equal(o.decision, "BLOCK");
+  assert.equal(o.status, "blocked");
+  assert.equal(o.settled, true);
+  assert.equal(o.agent_may_continue, false);
+  // Nothing beyond the verdict leaks: no diagnosis, no error text, no policy internals.
+  assert.deepEqual(Object.keys(o).sort(), ["agent_may_continue", "decision", "incident_id", "run_id", "settled", "status"]);
+
+  assert.equal((await asAgent(KEY2)).status, 404); // other tenants see nothing
+  const stillAdminOnly = await s.app.request(`/v1/incidents/${incident_id}`, { headers: { authorization: `Bearer ${KEY}` } });
+  assert.equal(stillAdminOnly.status, 401); // the full record stays behind the admin token
+});
+
 test("provider outage does not lose incidents", async () => {
   const broken: Adapters = {
     ...adaptersFromEnv({}),
