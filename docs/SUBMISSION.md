@@ -2,8 +2,9 @@
 
 ## Links
 
-- Live: **https://scout-b65pu.sprites.app** (needs `SCOUT_ADMIN_TOKEN` to open the dashboard)
+- Live: **https://scout-b65pu.sprites.app** — the landing page is public; the console needs the operator token
 - Code: **https://github.com/kaelah971/scout-ops-agent**
+- Receipts: [docs/RUN.md](RUN.md), [docs/PROOF_LEDGER.md](PROOF_LEDGER.md)
 
 ## One-liner
 
@@ -45,6 +46,8 @@ Those four use fixtures for the failing services so the run is repeatable. Separ
 - [x] Uses a Sprites connector for real (Pinecone, via a custom-API connector; policy limited to sprites named `scout*`)
 - [x] All four scenarios reproduced on the deployed Sprites
 - [x] Public code link, buildable from a clean clone (`npm ci --omit=dev`, Node 24)
+- [x] Postgres as the system of record (PGlite on the Sprite, `DATABASE_URL` for a server)
+- [x] Real recovery traffic: no simulated services in `src/`
 - [ ] Demo posted, tagging @flydotio
 - [ ] Form submitted
 
