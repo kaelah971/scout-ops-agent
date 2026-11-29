@@ -11,7 +11,7 @@ const KEY = "sk_test_project_key_123456";
 const KEY2 = "sk_test_other_project_9999";
 const ADMIN = "admin-token-abc";
 
-function setup(adapters: Adapters = adaptersFromEnv()) {
+function setup(adapters: Adapters = adaptersFromEnv({})) {
   world.reset();
   const db = openDb(":memory:");
   ensureProject(db, "p1", "P1", KEY);
@@ -186,7 +186,7 @@ test("tenant isolation: another project's incident is invisible", async () => {
 
 test("provider outage does not lose incidents", async () => {
   const broken: Adapters = {
-    ...adaptersFromEnv(),
+    ...adaptersFromEnv({}),
     assessor: { name: "jev", configured: () => true, assess: async () => { throw new Error("ECONNRESET"); } },
     memory: { name: "pinecone", configured: () => true, query: async () => { throw new Error("503"); }, upsert: async () => { throw new Error("503"); } },
   };

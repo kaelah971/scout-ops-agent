@@ -1,9 +1,10 @@
 // Adapter wiring. Real Jev / Pinecone / Sprite implementations plug in here once their
 // current APIs are verified against official docs. Until then, these report "unavailable"
 // rather than inventing answers.
-import type { Assessor, MemoryStore, SpriteRuntime } from "./types.ts";
+import { QUESTION_SET_VERSION, type Assessor, type MemoryStore, type SpriteRuntime } from "./types.ts";
+import { JevAssessor, PineconeMemory, FlySprite } from "./real.ts";
 
-export const QUESTION_SET_VERSION = "scout-q1";
+export { QUESTION_SET_VERSION };
 
 export class UnavailableAssessor implements Assessor {
   name: string;
@@ -69,10 +70,30 @@ export interface Adapters {
   sprite: SpriteRuntime;
 }
 
-export function adaptersFromEnv(): Adapters {
-  return {
-    assessor: new UnavailableAssessor("jev", "Jev (TypeSafe AI) is not configured: assessment unavailable."),
-    memory: new UnavailableMemory("pinecone", "Pinecone is not configured: incident memory skipped."),
-    sprite: new UnavailableSprite("Fly Sprite adapter is not configured."),
-  };
+/**
+ * Connector (preferred, on a Sprite):  TYPESAFE_CONNECTOR_URL / PINECONE_CONNECTOR_URL
+ *   = https://api.sprites.dev/v1/gateway/<provider>/<connection_id>   (no key in this process)
+ * Direct key (local dev):              TYPESAFE_API_KEY, or PINECONE_API_KEY + PINECONE_INDEX_HOST
+ */
+export function adaptersFromEnv(env: Record<string, string | undefined> = process.env): Adapters {
+  let assessor: Assessor;
+  if (env.TYPESAFE_CONNECTOR_URL) assessor = new JevAssessor({ base: env.TYPESAFE_CONNECTOR_URL, model: env.JEV_MODEL, via: "connector" });
+  else if (env.TYPESAFE_API_KEY)
+    assessor = new JevAssessor({ base: env.TYPESAFE_BASE_URL ?? "https://api.typesafe.ai", apiKey: env.TYPESAFE_API_KEY, model: env.JEV_MODEL, via: "api_key" });
+  else assessor = new UnavailableAssessor("jev", "Jev (TypeSafe AI) is not configured: assessment unavailable.");
+
+  let memory: MemoryStore;
+  if (env.PINECONE_CONNECTOR_URL) memory = new PineconeMemory({ base: env.PINECONE_CONNECTOR_URL, namespace: env.PINECONE_NAMESPACE, via: "connector" });
+  else if (env.PINECONE_API_KEY && env.PINECONE_INDEX_HOST) {
+    const host = env.PINECONE_INDEX_HOST.startsWith("http") ? env.PINECONE_INDEX_HOST : `https://${env.PINECONE_INDEX_HOST}`;
+    memory = new PineconeMemory({ base: host, apiKey: env.PINECONE_API_KEY, namespace: env.PINECONE_NAMESPACE, via: "api_key" });
+  } else memory = new UnavailableMemory("pinecone", "Pinecone is not configured: incident memory skipped.");
+
+  const spriteToken = env.SPRITE_TOKEN ?? env.SPRITES_TOKEN;
+  const sprite: SpriteRuntime =
+    spriteToken && env.SCOUT_TARGET_SPRITE
+      ? new FlySprite({ token: spriteToken, target: env.SCOUT_TARGET_SPRITE, baseURL: env.SPRITES_API_URL })
+      : new UnavailableSprite("Fly Sprite adapter is not configured (set SPRITE_TOKEN and SCOUT_TARGET_SPRITE).");
+
+  return { assessor, memory, sprite };
 }

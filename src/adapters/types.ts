@@ -59,3 +59,4 @@ export interface SpriteRuntime {
   exec(cmd: string[]): Promise<ExecResult>;
   checkpoint(reason: string): Promise<{ available: boolean; checkpoint_id?: string; note?: string }>;
 }
+export const QUESTION_SET_VERSION = "scout-q1";
