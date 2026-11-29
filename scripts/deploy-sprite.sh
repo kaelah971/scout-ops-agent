@@ -58,10 +58,12 @@ say "Installing dependencies"
 sprite exec -s "$SCOUT_SPRITE" --dir /home/sprite/scout -- bash -c 'npm ci --omit=dev --no-audit --no-fund 2>&1 | tail -3'
 
 say "Creating the service"
-env_pairs="SCOUT_PROJECT_KEY=$SCOUT_PROJECT_KEY,SCOUT_ADMIN_TOKEN=$SCOUT_ADMIN_TOKEN,SCOUT_TARGET_SPRITE=$TARGET_SPRITE,SCOUT_DB=/home/sprite/scout/data/scout.db"
+env_pairs="SCOUT_PROJECT_KEY=$SCOUT_PROJECT_KEY,SCOUT_ADMIN_TOKEN=$SCOUT_ADMIN_TOKEN,SCOUT_DATA_DIR=/home/sprite/scout/data/pg,SCOUT_PUBLIC_URL=${SCOUT_PUBLIC_URL:-},SCOUT_TARGET_SPRITE=$TARGET_SPRITE"
 [ -n "${JEV_CONNECTOR_URL:-}" ]      && env_pairs="$env_pairs,TYPESAFE_CONNECTOR_URL=$JEV_CONNECTOR_URL"
 [ -n "${PINECONE_CONNECTOR_URL:-}" ] && env_pairs="$env_pairs,PINECONE_CONNECTOR_URL=$PINECONE_CONNECTOR_URL"
 [ -n "${SPRITE_TOKEN:-}" ]           && env_pairs="$env_pairs,SPRITE_TOKEN=$SPRITE_TOKEN"
+[ -n "${GITHUB_CONNECTOR_URL:-}" ]   && env_pairs="$env_pairs,GITHUB_CONNECTOR_URL=$GITHUB_CONNECTOR_URL"
+[ -n "${GITHUB_REPO:-}" ]            && env_pairs="$env_pairs,GITHUB_REPO=$GITHUB_REPO"
 
 if sprite exec -s "$SCOUT_SPRITE" -- sprite-env services get scout >/dev/null 2>&1; then
   echo "  service exists; restarting with the current env"
