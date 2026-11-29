@@ -1,6 +1,6 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { defaultRegistry } from "../src/handlers.ts";
+import { defaultRegistry } from "../src/handlers/registry.ts";
 import type { SpriteRuntime } from "../src/adapters/types.ts";
 
 const realFetch = globalThis.fetch;
@@ -16,7 +16,7 @@ const noSprite: SpriteRuntime = {
   checkpoint: async () => ({ available: false, note: "no sprite" }),
 };
 
-const handler = () => defaultRegistry(noSprite).forOperation("http.read")!;
+const handler = () => defaultRegistry({ sprite: noSprite }).forOperation("http.read")!;
 
 test("http.read: refuses hosts outside the allowlist, and plain http", async () => {
   let called = false;

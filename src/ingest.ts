@@ -1,7 +1,11 @@
 // Event ingestion: validate → redact → dedupe → persist (before ack) → update run/step state.
+// The write is acknowledged only after the event row and any incident row are committed,
+// so a downstream outage cannot lose an incident that the agent was told we accepted.
 import { parseEvent, type ScoutEvent } from "./contracts.ts";
 import { redact } from "./redact.ts";
-import { type DB, newId, now, audit } from "./db.ts";
+import type { DB } from "./db/pg.ts";
+import { newId } from "./domain/ids.ts";
+import { audit } from "./db/audit.ts";
 
 export type IngestResult =
   | { ok: true; duplicate: boolean; event_id: string; incident_id?: string }
@@ -9,118 +13,103 @@ export type IngestResult =
 
 const TERMINAL = new Set(["completed", "failed"]);
 
-export function ingest(db: DB, projectId: string, raw: unknown): IngestResult {
+export async function ingest(db: DB, projectId: string, raw: unknown): Promise<IngestResult> {
   const parsed = parseEvent(raw);
   if (!parsed.ok) return parsed;
   const e: ScoutEvent = redact(parsed.event);
 
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const ins = db
-      .prepare(
-        "INSERT OR IGNORE INTO events (event_id, project_id, run_id, event_type, occurred_at, received_at, simulated, body) VALUES (?,?,?,?,?,?,?,?)",
-      )
-      .run(e.event_id, projectId, e.run_id, e.event_type, e.occurred_at, now(), e.simulated ? 1 : 0, JSON.stringify(e));
-    if (ins.changes === 0) {
-      db.exec("COMMIT");
-      const inc = db.prepare("SELECT id FROM incidents WHERE project_id = ? AND event_id = ?").get(projectId, e.event_id) as
-        | { id: string }
-        | undefined;
-      return { ok: true, duplicate: true, event_id: e.event_id, incident_id: inc?.id };
+  return db.tx(async (tx) => {
+    const inserted = await tx.query(
+      `insert into events (project_id, event_id, event_type, body)
+       values ($1,$2,$3,$4) on conflict (project_id, event_id) do nothing
+       returning event_id`,
+      [projectId, e.event_id, e.event_type, JSON.stringify(e)],
+    );
+    if (inserted.length === 0) {
+      const prev = await tx.one<{ id: string }>("select id from incidents where project_id = $1 and event_id = $2", [projectId, e.event_id]);
+      return { ok: true as const, duplicate: true, event_id: e.event_id, incident_id: prev?.id };
     }
 
-    db.prepare(
-      `INSERT INTO agents (id, project_id, runtime_type, runtime_ref, last_seen) VALUES (?,?,?,?,?)
-       ON CONFLICT(project_id, id) DO UPDATE SET last_seen = excluded.last_seen,
-         runtime_type = COALESCE(excluded.runtime_type, agents.runtime_type),
-         runtime_ref = COALESCE(excluded.runtime_ref, agents.runtime_ref)`,
-    ).run(e.agent_id, projectId, e.runtime?.type ?? null, e.runtime?.ref ?? null, now());
+    const agent = await tx.one<{ id: string }>(
+      `insert into agents (id, project_id, name, runtime_type, runtime_ref, last_seen_at)
+       values ($1,$2,$3,$4,$5, now())
+       on conflict (project_id, name) do update
+         set last_seen_at = now(),
+             runtime_type = coalesce(excluded.runtime_type, agents.runtime_type),
+             runtime_ref  = coalesce(excluded.runtime_ref, agents.runtime_ref)
+       returning id`,
+      [newId("agt"), projectId, e.agent_id, e.runtime?.type ?? "other", e.runtime?.ref ?? null],
+    );
+    const agentId = agent!.id;
 
-    // Run row exists even if events arrive out of order.
-    db.prepare(
-      `INSERT INTO runs (project_id, id, agent_id, status, started_at, runtime_type, simulated) VALUES (?,?,?,?,?,?,?)
-       ON CONFLICT(project_id, id) DO NOTHING`,
-    ).run(projectId, e.run_id, e.agent_id, "running", e.occurred_at, e.runtime?.type ?? null, e.simulated ? 1 : 0);
+    // The run row exists even if events arrive out of order.
+    const run = await tx.one<{ id: string; started_at: string; status: string }>(
+      `insert into runs (id, project_id, agent_id, external_run_id, status, simulated, started_at)
+       values ($1,$2,$3,$4,'running',$5,$6)
+       on conflict (project_id, external_run_id) do update set project_id = excluded.project_id
+       returning id, status, started_at`,
+      [newId("run"), projectId, agentId, e.run_id, !!e.simulated, e.occurred_at],
+    );
+    const runId = run!.id;
 
-    const run = db.prepare("SELECT status, started_at FROM runs WHERE project_id = ? AND id = ?").get(projectId, e.run_id) as {
-      status: string;
-      started_at: string;
-    };
-
-    if (e.event_type === "run_started") {
-      if (e.occurred_at < run.started_at)
-        db.prepare("UPDATE runs SET started_at = ? WHERE project_id = ? AND id = ?").run(e.occurred_at, projectId, e.run_id);
+    if (e.event_type === "run_started" && e.occurred_at < String(run!.started_at)) {
+      await tx.query("update runs set started_at = $1 where id = $2", [e.occurred_at, runId]);
     } else if (e.event_type === "run_completed" || e.event_type === "run_failed") {
-      db.prepare("UPDATE runs SET status = ?, ended_at = ? WHERE project_id = ? AND id = ?").run(
+      await tx.query("update runs set status = $1, ended_at = $2 where id = $3", [
         e.event_type === "run_completed" ? "completed" : "failed",
         e.occurred_at,
-        projectId,
-        e.run_id,
-      );
+        runId,
+      ]);
     } else if (e.step_id) {
-      upsertStep(db, projectId, e);
+      await upsertStep(tx, projectId, runId, e);
     }
 
     let incidentId: string | undefined;
     if (e.event_type === "step_failed") {
       incidentId = newId("inc");
       const sig = `${e.operation?.name ?? "unknown"}:${e.error?.class ?? "unknown"}:${e.error?.http_status ?? e.error?.code ?? ""}`;
-      db.prepare(
-        `INSERT INTO incidents (id, project_id, run_id, step_id, event_id, status, error_signature, simulated, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      ).run(incidentId, projectId, e.run_id, e.step_id!, e.event_id, "open", sig, e.simulated ? 1 : 0, now(), now());
-      audit(db, projectId, "scout", "incident.created", incidentId, { event_id: e.event_id, signature: sig });
+      await tx.query(
+        `insert into incidents (id, project_id, run_id, failed_step_id, status, error_signature, event_id, simulated)
+         values ($1,$2,$3,$4,'open',$5,$6,$7)`,
+        [incidentId, projectId, runId, e.step_id ?? null, sig, e.event_id, !!e.simulated],
+      );
+      await audit(tx, projectId, "scout", "incident.created", incidentId, { event_id: e.event_id, signature: sig });
     }
-    db.exec("COMMIT");
-    return { ok: true, duplicate: false, event_id: e.event_id, incident_id: incidentId };
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+    return { ok: true as const, duplicate: false, event_id: e.event_id, incident_id: incidentId };
+  });
 }
 
-function upsertStep(db: DB, projectId: string, e: ScoutEvent) {
+async function upsertStep(tx: DB, projectId: string, runId: string, e: ScoutEvent) {
   const status = e.event_type === "step_started" ? "running" : e.event_type === "step_completed" ? "completed" : "failed";
-  const existing = db
-    .prepare("SELECT status FROM steps WHERE project_id = ? AND run_id = ? AND id = ?")
-    .get(projectId, e.run_id, e.step_id!) as { status: string } | undefined;
-  const op = e.operation ? JSON.stringify(e.operation) : null;
-  const err = e.error ? JSON.stringify(e.error) : null;
+  const existing = await tx.one<{ status: string }>("select status from steps where run_id = $1 and external_step_id = $2", [runId, e.step_id]);
+  const evidence = JSON.stringify({ operation: e.operation ?? null, error: e.error ?? null });
+
   if (!existing) {
-    db.prepare(
-      `INSERT INTO steps (project_id, run_id, id, sequence, name, service, status, started_at, ended_at, operation, error)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-    ).run(
-      projectId,
-      e.run_id,
-      e.step_id!,
-      e.sequence ?? null,
-      e.operation?.name ?? null,
-      e.operation?.service ?? null,
-      status,
-      e.occurred_at,
-      status === "running" ? null : e.occurred_at,
-      op,
-      err,
+    await tx.query(
+      `insert into steps (id, project_id, run_id, external_step_id, sequence, name, tool, status, started_at, ended_at, evidence)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        newId("stp"),
+        projectId,
+        runId,
+        e.step_id,
+        e.sequence ?? 0,
+        e.operation?.name ?? "unknown",
+        e.operation?.service ?? null,
+        status,
+        e.occurred_at,
+        status === "running" ? null : e.occurred_at,
+        evidence,
+      ],
     );
     return;
   }
-  // Late step_started must not overwrite a terminal status.
+  // A late step_started must never overwrite a terminal status.
   if (TERMINAL.has(existing.status) && status === "running") return;
-  db.prepare(
-    `UPDATE steps SET status = ?, ended_at = COALESCE(?, ended_at), sequence = COALESCE(sequence, ?),
-       name = COALESCE(name, ?), service = COALESCE(service, ?), operation = COALESCE(?, operation), error = COALESCE(?, error)
-     WHERE project_id = ? AND run_id = ? AND id = ?`,
-  ).run(
-    status,
-    status === "running" ? null : e.occurred_at,
-    e.sequence ?? null,
-    e.operation?.name ?? null,
-    e.operation?.service ?? null,
-    op,
-    err,
-    projectId,
-    e.run_id,
-    e.step_id!,
+  await tx.query(
+    `update steps set status = $1, ended_at = coalesce($2, ended_at), sequence = greatest(sequence, $3),
+       name = coalesce($4, name), tool = coalesce($5, tool), evidence = $6
+     where run_id = $7 and external_step_id = $8`,
+    [status, status === "running" ? null : e.occurred_at, e.sequence ?? 0, e.operation?.name ?? null, e.operation?.service ?? null, evidence, runId, e.step_id],
   );
 }

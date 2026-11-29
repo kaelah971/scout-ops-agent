@@ -1,8 +1,9 @@
-// Adapter wiring. Real Jev / Pinecone / Sprite implementations plug in here once their
-// current APIs are verified against official docs. Until then, these report "unavailable"
-// rather than inventing answers.
+// Adapter wiring. Everything is optional and reports "unavailable" rather than inventing
+// results. On a Sprite, providers are reached through the connector gateway, so no key
+// exists in this process.
 import { QUESTION_SET_VERSION, type Assessor, type MemoryStore, type SpriteRuntime } from "./types.ts";
 import { JevAssessor, OpenRouterAssessor, PineconeMemory, FlySprite } from "./real.ts";
+import { GitHubIssues, NoIssueSink, type IssueSink } from "./github.ts";
 
 export { QUESTION_SET_VERSION };
 
@@ -17,20 +18,14 @@ export class UnavailableAssessor implements Assessor {
     return false;
   }
   async assess() {
-    return {
-      status: "unavailable" as const,
-      provider: this.name,
-      question_set_version: QUESTION_SET_VERSION,
-      note: this.reason,
-    };
+    return { status: "unavailable" as const, provider: this.name, question_set_version: QUESTION_SET_VERSION, note: this.reason };
   }
 }
 
 export class UnavailableMemory implements MemoryStore {
-  name: string;
+  name = "pinecone";
   private reason: string;
-  constructor(name: string, reason: string) {
-    this.name = name;
+  constructor(reason: string) {
     this.reason = reason;
   }
   configured() {
@@ -68,34 +63,34 @@ export interface Adapters {
   assessor: Assessor;
   memory: MemoryStore;
   sprite: SpriteRuntime;
+  issues: IssueSink;
 }
 
-/**
- * Connector (preferred, on a Sprite):  OPENROUTER_CONNECTOR_URL / TYPESAFE_CONNECTOR_URL / PINECONE_CONNECTOR_URL
- *   = https://api.sprites.dev/v1/gateway/<provider>/<connection_id>   (no key in this process)
- * Direct key (local dev):              TYPESAFE_API_KEY, or PINECONE_API_KEY + PINECONE_INDEX_HOST
- */
 export function adaptersFromEnv(env: Record<string, string | undefined> = process.env): Adapters {
   let assessor: Assessor;
-  if (env.OPENROUTER_CONNECTOR_URL)
-    assessor = new OpenRouterAssessor({ base: env.OPENROUTER_CONNECTOR_URL, model: env.ASSESSOR_MODEL });
+  if (env.OPENROUTER_CONNECTOR_URL) assessor = new OpenRouterAssessor({ base: env.OPENROUTER_CONNECTOR_URL, model: env.ASSESSOR_MODEL });
   else if (env.TYPESAFE_CONNECTOR_URL) assessor = new JevAssessor({ base: env.TYPESAFE_CONNECTOR_URL, model: env.JEV_MODEL, via: "connector" });
   else if (env.TYPESAFE_API_KEY)
     assessor = new JevAssessor({ base: env.TYPESAFE_BASE_URL ?? "https://api.typesafe.ai", apiKey: env.TYPESAFE_API_KEY, model: env.JEV_MODEL, via: "api_key" });
-  else assessor = new UnavailableAssessor("jev", "No assessor configured (set OPENROUTER_CONNECTOR_URL): assessment unavailable.");
+  else assessor = new UnavailableAssessor("none", "No assessor configured. Assessment recorded as unavailable.");
 
   let memory: MemoryStore;
   if (env.PINECONE_CONNECTOR_URL) memory = new PineconeMemory({ base: env.PINECONE_CONNECTOR_URL, namespace: env.PINECONE_NAMESPACE, via: "connector" });
   else if (env.PINECONE_API_KEY && env.PINECONE_INDEX_HOST) {
     const host = env.PINECONE_INDEX_HOST.startsWith("http") ? env.PINECONE_INDEX_HOST : `https://${env.PINECONE_INDEX_HOST}`;
     memory = new PineconeMemory({ base: host, apiKey: env.PINECONE_API_KEY, namespace: env.PINECONE_NAMESPACE, via: "api_key" });
-  } else memory = new UnavailableMemory("pinecone", "Pinecone is not configured: incident memory skipped.");
+  } else memory = new UnavailableMemory("Pinecone is not configured: incident memory skipped.");
 
   const spriteToken = env.SPRITE_TOKEN ?? env.SPRITES_TOKEN;
   const sprite: SpriteRuntime =
     spriteToken && env.SCOUT_TARGET_SPRITE
       ? new FlySprite({ token: spriteToken, target: env.SCOUT_TARGET_SPRITE, baseURL: env.SPRITES_API_URL })
-      : new UnavailableSprite("Fly Sprite adapter is not configured (set SPRITE_TOKEN and SCOUT_TARGET_SPRITE).");
+      : new UnavailableSprite("Sprite actions are not configured (set SPRITE_TOKEN and SCOUT_TARGET_SPRITE).");
 
-  return { assessor, memory, sprite };
+  const issues: IssueSink =
+    env.GITHUB_CONNECTOR_URL && env.GITHUB_REPO
+      ? new GitHubIssues({ base: env.GITHUB_CONNECTOR_URL, repo: env.GITHUB_REPO })
+      : new NoIssueSink("GitHub connector is not configured (set GITHUB_CONNECTOR_URL and GITHUB_REPO).");
+
+  return { assessor, memory, sprite, issues };
 }

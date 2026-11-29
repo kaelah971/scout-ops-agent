@@ -1,20 +1,20 @@
 {
   "name": "scout",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "SCOUT: a personal ops agent on a Fly.io Sprite that watches over your other agents and decides whether a retry is safe.",
+  "description": "SCOUT: a reliability and recovery layer for AI agents. Records runs, decides with deterministic policy whether recovery is safe, executes registered handlers, verifies, and keeps the evidence.",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "start": "node src/server.ts",
     "dev": "node --watch src/server.ts",
-    "demo": "node examples/demo-agent.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.3.14",
     "@fly/sprites": "^0.2.5",
     "@hono/node-server": "^2.1.11",
     "hono": "^4.13.23",

@@ -1,16 +1,14 @@
 import { serve } from "@hono/node-server";
-import { readFileSync } from "node:fs";
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { openDb, ensureProject } from "./db.ts";
-import { defaultRegistry } from "./handlers.ts";
+import { openDb } from "./db/pg.ts";
 import { adaptersFromEnv } from "./adapters/index.ts";
-import { createApp } from "./app.ts";
-import { renderDemoPage } from "./demo-page.ts";
+import { defaultRegistry } from "./handlers/registry.ts";
+import { createApp } from "./api/routes.ts";
+import { newId } from "./domain/ids.ts";
+import { issueProjectKey } from "./api/auth.ts";
 import { POLICY_VERSION } from "./policy.ts";
 
-const env = (k: string, fallback?: string) => {
+const need = (k: string, fallback?: string) => {
   const v = process.env[k] ?? fallback;
   if (v === undefined) {
     console.error(`Missing required env var ${k}. See .env.example.`);
@@ -19,42 +17,71 @@ const env = (k: string, fallback?: string) => {
   return v;
 };
 
-const dbPath = env("SCOUT_DB", "./data/scout.db");
-mkdirSync(dirname(dbPath), { recursive: true });
-const db = openDb(dbPath);
-const projectId = env("SCOUT_PROJECT_ID", "default");
-ensureProject(db, projectId, "My agents", env("SCOUT_PROJECT_KEY"));
+const dataDir = process.env.SCOUT_DATA_DIR ?? "./data/pg";
+mkdirSync(dataDir, { recursive: true });
+
+const db = await openDb({ dir: process.env.DATABASE_URL ? undefined : dataDir, url: process.env.DATABASE_URL });
+
+// One workspace, one project: this deployment is a single operator's control room. The
+// schema already carries workspace_id and per-project keys so a real multi-tenant signup
+// can be layered on without a migration.
+let project = await db.one<{ id: string; workspace_id: string }>("select id, workspace_id from projects order by created_at limit 1");
+if (!project) {
+  const workspaceId = newId("ws");
+  await db.query("insert into workspaces (id, name, owner_email) values ($1,$2,$3)", [
+    workspaceId,
+    process.env.SCOUT_WORKSPACE_NAME ?? "Personal",
+    process.env.SCOUT_OWNER_EMAIL ?? "operator@localhost",
+  ]);
+  const projectId = newId("prj");
+  await db.query("insert into projects (id, workspace_id, name) values ($1,$2,$3)", [projectId, workspaceId, process.env.SCOUT_PROJECT_NAME ?? "My agents"]);
+  const seeded = process.env.SCOUT_PROJECT_KEY;
+  if (seeded) {
+    const { hashKey } = await import("./api/auth.ts");
+    await db.query("insert into project_keys (id, project_id, prefix, key_hash, label) values ($1,$2,$3,$4,$5)", [
+      newId("key"),
+      projectId,
+      seeded.slice(0, 11),
+      hashKey(seeded),
+      "seeded from environment",
+    ]);
+    console.log(JSON.stringify({ msg: "project.created", project_id: projectId, key: "from SCOUT_PROJECT_KEY" }));
+  } else {
+    const key = await issueProjectKey(db, projectId, "first key");
+    console.log(JSON.stringify({ msg: "project.created", project_id: projectId, project_key: key, note: "shown once; set SCOUT_PROJECT_KEY on the agent side" }));
+  }
+  project = { id: projectId, workspace_id: workspaceId };
+}
 
 const adapters = adaptersFromEnv();
-const registry = defaultRegistry(adapters.sprite);
-const { app } = createApp({ db, registry, adapters }, { adminToken: env("SCOUT_ADMIN_TOKEN"), projectId });
+const registry = defaultRegistry({ sprite: adapters.sprite });
+const publicUrl = process.env.SCOUT_PUBLIC_URL;
 
-const here = dirname(fileURLToPath(import.meta.url));
-const indexHtml = readFileSync(join(here, "..", "public", "index.html"), "utf8");
-app.get("/", (c) => c.html(indexHtml));
+const { app } = createApp({
+  db,
+  registry,
+  adapters,
+  adminToken: need("SCOUT_ADMIN_TOKEN"),
+  projectId: project.id,
+  publicUrl,
+});
 
-// Public, read-only view. A judge should not need a token to see that this works.
-app.get("/demo", (c) =>
-  c.html(
-    renderDemoPage(db, projectId, {
-      policyVersion: POLICY_VERSION,
-      memory: adapters.memory.configured(),
-      assessor: adapters.assessor.configured(),
-      sprite: adapters.sprite.configured(),
-    }),
-  ),
-);
-
-const port = Number(env("PORT", "8080"));
+const port = Number(process.env.PORT ?? "8080");
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
   console.log(
     JSON.stringify({
       msg: "scout.listening",
       port,
+      engine: db.engine(),
+      policy_version: POLICY_VERSION,
+      project_id: project.id,
+      public_url: publicUrl ?? null,
       integrations: {
-        jev: adapters.assessor.configured(),
-        pinecone: adapters.memory.configured(),
+        assessor: adapters.assessor.name,
+        assessor_configured: adapters.assessor.configured(),
+        memory: adapters.memory.configured(),
         sprite: adapters.sprite.configured(),
+        issues: adapters.issues.configured(),
       },
     }),
   );

@@ -1,8 +1,16 @@
-// Incident pipeline: context → Jev → Pinecone → deterministic policy → handler/approval → verify → passport.
+// Incident pipeline. Context → assessment → memory → deterministic policy → handler or
+// approval → independent verification → incident memory → a ticket when a human is needed.
+//
+// The ordering is the product: nothing here may execute because a model, a memory hit or an
+// error message suggested it. Execution happens only after the policy engine returns an
+// outcome that permits it, and only through a handler registered in the registry.
 import type { ScoutEvent } from "./contracts.ts";
-import { type DB, newId, now, sha256, stableStringify, audit } from "./db.ts";
+import type { DB } from "./db/pg.ts";
+import { newId, nowIso } from "./domain/ids.ts";
+import { sha256, stableStringify, asJson } from "./domain/json.ts";
+import { audit } from "./db/audit.ts";
 import { evaluate, backoffMs, classifyError, DEFAULT_RULES, POLICY_VERSION, type Decision } from "./policy.ts";
-import type { HandlerRegistry, HandlerPayload, RecoveryHandler } from "./handlers.ts";
+import type { HandlerRegistry, HandlerPayload, RecoveryHandler } from "./handlers/registry.ts";
 import type { Adapters } from "./adapters/index.ts";
 import type { IncidentContext } from "./adapters/types.ts";
 import { redactString } from "./redact.ts";
@@ -19,24 +27,25 @@ export interface PipelineDeps {
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-function setIncident(db: DB, id: string, fields: Record<string, string | null>) {
+async function setIncident(db: DB, id: string, fields: Record<string, string | null>) {
   const keys = Object.keys(fields);
-  db.prepare(`UPDATE incidents SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`).run(
-    ...keys.map((k) => fields[k]),
-    now(),
-    id,
-  );
+  const sets = keys.map((k, i) => `${k} = $${i + 1}`).join(", ");
+  await db.query(`update incidents set ${sets}, updated_at = now() where id = $${keys.length + 1}`, [...keys.map((k) => fields[k]), id]);
 }
 
-export function buildContext(db: DB, incidentId: string): { ctx: IncidentContext; event: ScoutEvent; projectId: string } {
-  const inc = db.prepare("SELECT * FROM incidents WHERE id = ?").get(incidentId) as any;
-  const ev = db.prepare("SELECT body FROM events WHERE project_id = ? AND event_id = ?").get(inc.project_id, inc.event_id) as {
-    body: string;
-  };
-  const event = JSON.parse(ev.body) as ScoutEvent;
-  const steps = db
-    .prepare("SELECT sequence, name, status FROM steps WHERE project_id = ? AND run_id = ? ORDER BY sequence LIMIT 25")
-    .all(inc.project_id, inc.run_id) as any[];
+export async function buildContext(db: DB, incidentId: string) {
+  const inc = await db.one(
+    `select i.*, e.body as event_body from incidents i
+     join events e on e.project_id = i.project_id and e.event_id = i.event_id
+     where i.id = $1`,
+    [incidentId],
+  );
+  if (!inc) return null;
+  const event = asJson<ScoutEvent>(inc.event_body);
+  const steps = await db.query<{ sequence: number; name: string; status: string }>(
+    "select sequence, name, status from steps where run_id = $1 order by sequence limit 25",
+    [inc.run_id],
+  );
   const op = event.operation ?? { name: "unknown", idempotent: false, side_effect: "write" as const };
   const ctx: IncidentContext = {
     incident_id: incidentId,
@@ -47,16 +56,16 @@ export function buildContext(db: DB, incidentId: string): { ctx: IncidentContext
       class: event.error?.class ?? "unknown",
       code: event.error?.code,
       http_status: event.error?.http_status,
-      // Bounded and redacted. This text is DATA for diagnosis only; it never reaches handlers or policy.
+      // Bounded and redacted. This text is DATA: it never reaches handlers, policy or argv.
       message: event.error?.message ? redactString(event.error.message).slice(0, 500) : undefined,
     },
     prior_steps: steps.map((s) => ({ sequence: s.sequence, name: s.name, status: s.status })),
     error_signature: inc.error_signature,
   };
-  return { ctx, event, projectId: inc.project_id };
+  return { ctx, event, projectId: inc.project_id as string, incident: inc };
 }
 
-/** Deterministic, facts-vs-hypotheses diagnosis. */
+/** Deterministic, facts-vs-hypotheses diagnosis. No model involved. */
 export function diagnose(ctx: IncidentContext) {
   const cls = classifyError(ctx.error.class as any, ctx.error.http_status);
   const facts = [
@@ -80,56 +89,73 @@ export function diagnose(ctx: IncidentContext) {
 
 export async function processIncident(deps: PipelineDeps, incidentId: string): Promise<void> {
   const { db, registry, adapters } = deps;
-  const { ctx, event, projectId } = buildContext(db, incidentId);
-  setIncident(db, incidentId, { status: "assessing", diagnosis: JSON.stringify(diagnose(ctx)) });
+  // Claim the incident atomically. A duplicate enqueue (retry, two workers, a replayed
+  // batch) must not process the same incident twice: the policy would act twice.
+  const claimed = await db.query(
+    "update incidents set status = 'assessing', updated_at = now() where id = $1 and status = 'open' returning id",
+    [incidentId],
+  );
+  if (claimed.length === 0) return;
 
-  // Jev: advisory, typed. Failure => pending/unavailable, never fabricated.
+  const built = await buildContext(db, incidentId);
+  if (!built) return;
+  const { ctx, event, projectId } = built;
+
+  await setIncident(db, incidentId, { status: "assessing", diagnosis: JSON.stringify(diagnose(ctx)) });
+
+  // 1. Typed assessment. Advisory. An outage is recorded as unavailable, never invented.
   let assessment;
   try {
     assessment = await adapters.assessor.assess(ctx);
   } catch (err) {
     assessment = { status: "unavailable" as const, provider: adapters.assessor.name, question_set_version: "scout-q1", note: `Provider error: ${String(err)}` };
   }
-  db.prepare(
-    "INSERT INTO assessments (id, incident_id, provider, question_set_version, status, answers, raw, created_at) VALUES (?,?,?,?,?,?,?,?)",
-  ).run(
-    newId("asm"),
-    incidentId,
-    assessment.provider,
-    assessment.question_set_version,
-    assessment.status,
-    JSON.stringify({
-      transient: assessment.transient,
-      permission_issue: assessment.permission_issue,
-      side_effect_possibly_completed: assessment.side_effect_possibly_completed,
-      human_review_required: assessment.human_review_required,
-      confidence: assessment.confidence,
-      note: assessment.note,
-    }),
-    assessment.raw ? JSON.stringify(assessment.raw).slice(0, 8000) : null,
-    now(),
+  await db.query(
+    `insert into assessments (id, incident_id, provider, question_set_version, status, answers, confidence, note, raw)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [
+      newId("asm"),
+      incidentId,
+      assessment.provider,
+      assessment.question_set_version,
+      assessment.status,
+      JSON.stringify({
+        transient: assessment.transient,
+        permission_issue: assessment.permission_issue,
+        side_effect_possibly_completed: assessment.side_effect_possibly_completed,
+        human_review_required: assessment.human_review_required,
+      }),
+      assessment.confidence ?? null,
+      assessment.note ?? null,
+      assessment.raw ? JSON.stringify(assessment.raw).slice(0, 8000) : null,
+    ],
   );
-  audit(db, projectId, "scout", "assessment.recorded", incidentId, { provider: assessment.provider, status: assessment.status });
+  await audit(db, projectId, "scout", "assessment.recorded", incidentId, { provider: assessment.provider, status: assessment.status });
 
-  // Pinecone: advisory evidence. Outage does not block.
+  // 2. Incident memory. Advisory evidence; an outage must not block the incident.
   try {
     const mem = await adapters.memory.query(ctx, 3);
     if (mem.status === "unavailable") {
-      db.prepare("INSERT INTO memory_refs (id, incident_id, kind, status, detail, created_at) VALUES (?,?,?,?,?,?)").run(
-        newId("mem"), incidentId, "query", "unavailable", JSON.stringify({ note: mem.note }), now(),
+      await db.query(
+        "insert into memory_refs (id, incident_id, provenance, verification_status, detail) values ($1,$2,$3,'unavailable',$4)",
+        [newId("mem"), incidentId, "pinecone:query", JSON.stringify({ note: mem.note })],
       );
     }
     for (const h of mem.hits) {
-      db.prepare("INSERT INTO memory_refs (id, incident_id, kind, vector_id, status, detail, created_at) VALUES (?,?,?,?,?,?,?)").run(
-        newId("mem"), incidentId, "hit", h.id, h.verification_status, JSON.stringify(h), now(),
+      await db.query(
+        `insert into memory_refs (id, incident_id, vector_id, provenance, verification_status, score, detail)
+         values ($1,$2,$3,$4,$5,$6,$7)`,
+        [newId("mem"), incidentId, h.id, h.provenance, h.verification_status, h.score, JSON.stringify(h)],
       );
     }
   } catch (err) {
-    db.prepare("INSERT INTO memory_refs (id, incident_id, kind, status, detail, created_at) VALUES (?,?,?,?,?,?)").run(
-      newId("mem"), incidentId, "query", "unavailable", JSON.stringify({ note: `Provider error: ${String(err)}` }), now(),
+    await db.query(
+      "insert into memory_refs (id, incident_id, provenance, verification_status, detail) values ($1,$2,'pinecone:query','unavailable',$3)",
+      [newId("mem"), incidentId, JSON.stringify({ note: `Provider error: ${String(err)}` })],
     );
   }
 
+  // 3. Deterministic policy. The handler's contract decides the risk, not the agent's claim.
   const handler = registry.forOperation(ctx.operation.name);
   const payload: HandlerPayload = {
     operation: ctx.operation.name,
@@ -143,16 +169,18 @@ export async function processIncident(deps: PipelineDeps, incidentId: string): P
     attempts_so_far: 0,
     assessment,
   });
-  const proposalId = createProposal(db, incidentId, handler, decision, payload);
-  audit(db, projectId, "policy", "policy.decided", incidentId, { outcome: decision.outcome, risk: decision.risk, proposal: proposalId });
+  const proposalId = await createProposal(db, incidentId, handler, decision, payload);
+  await audit(db, projectId, "policy", "policy.decided", incidentId, { outcome: decision.outcome, risk: decision.risk, proposal: proposalId });
 
   switch (decision.outcome) {
     case "BLOCK":
-      db.prepare("UPDATE proposals SET status = 'blocked' WHERE id = ?").run(proposalId);
-      setIncident(db, incidentId, { status: "blocked", severity: decision.risk });
+      await db.query("update proposals set status = 'blocked' where id = $1", [proposalId]);
+      await setIncident(db, incidentId, { status: "blocked", severity: decision.risk });
+      await raiseTicket(deps, projectId, incidentId, ctx, handler, decision);
       break;
     case "REQUIRE_APPROVAL":
-      awaitApproval(db, incidentId, proposalId, decision.risk);
+      await awaitApproval(db, incidentId, proposalId, decision.risk);
+      await raiseTicket(deps, projectId, incidentId, ctx, handler, decision);
       break;
     case "VERIFY_FIRST":
       await verifyFirst(deps, projectId, incidentId, proposalId, handler!, payload, decision);
@@ -164,31 +192,43 @@ export async function processIncident(deps: PipelineDeps, incidentId: string): P
   await remember(deps, incidentId, ctx);
 }
 
-function createProposal(db: DB, incidentId: string, handler: RecoveryHandler | null, d: Decision, payload: HandlerPayload) {
+async function createProposal(db: DB, incidentId: string, handler: RecoveryHandler | null, d: Decision | Decision & { outcome: string }, payload: HandlerPayload) {
   const id = newId("prop");
-  const body = { incident_id: incidentId, handler_id: handler?.contract.id ?? null, outcome: d.outcome, payload, policy_version: d.policy_version };
-  db.prepare(
-    `INSERT INTO proposals (id, incident_id, handler_id, outcome, risk, reasons, payload, payload_hash, policy_version, status, created_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-  ).run(id, incidentId, handler?.contract.id ?? null, d.outcome, d.risk, JSON.stringify(d.reasons), stableStringify(body), sha256(stableStringify(body)), d.policy_version, "proposed", now());
+  const bound = { incident_id: incidentId, handler_id: handler?.contract.id ?? null, outcome: d.outcome, payload, policy_version: d.policy_version };
+  const body = stableStringify(bound);
+  await db.query(
+    `insert into proposals (id, incident_id, handler_id, outcome, risk, reasons, payload, payload_hash, policy_version, status)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'proposed')`,
+    [id, incidentId, handler?.contract.id ?? null, d.outcome, d.risk, JSON.stringify(d.reasons), body, sha256(body), d.policy_version],
+  );
   return id;
 }
 
-function awaitApproval(db: DB, incidentId: string, proposalId: string, risk: string) {
-  db.prepare("UPDATE proposals SET status = 'awaiting_approval', expires_at = ? WHERE id = ?").run(
+async function awaitApproval(db: DB, incidentId: string, proposalId: string, risk: string) {
+  await db.query("update proposals set status = 'awaiting_approval', expires_at = $1 where id = $2", [
     new Date(Date.now() + APPROVAL_TTL_MS).toISOString(),
     proposalId,
-  );
-  setIncident(db, incidentId, { status: "awaiting_approval", severity: risk });
+  ]);
+  await setIncident(db, incidentId, { status: "awaiting_approval", severity: risk });
 }
 
-async function attempt(db: DB, proposalId: string, actionId: string, h: RecoveryHandler, kind: "execute" | "verify", fn: () => Promise<{ ok?: boolean; state?: string; detail: string; unavailable?: boolean }>) {
-  // action_id is UNIQUE: a crashed/replayed worker cannot run the same action twice.
+async function attempt(
+  db: DB,
+  proposalId: string,
+  actionId: string,
+  h: RecoveryHandler,
+  kind: "execute" | "verify",
+  fn: () => Promise<{ ok?: boolean; state?: string; detail: string; unavailable?: boolean }>,
+) {
+  // action_id is unique per proposal: a crashed or replayed worker cannot run it twice.
   const id = newId("att");
-  const ins = db
-    .prepare("INSERT OR IGNORE INTO attempts (id, proposal_id, action_id, handler_id, kind, result, started_at) VALUES (?,?,?,?,?,?,?)")
-    .run(id, proposalId, actionId, h.contract.id, kind, "running", now());
-  if (ins.changes === 0) return { duplicate: true as const };
+  const claimed = await db.query(
+    `insert into attempts (id, proposal_id, action_id, handler_id, kind, result)
+     values ($1,$2,$3,$4,$5,'running') on conflict (proposal_id, action_id) do nothing returning id`,
+    [id, proposalId, actionId, h.contract.id, kind],
+  );
+  if (claimed.length === 0) return { duplicate: true as const };
+
   let res;
   try {
     res = await withTimeout(fn(), h.contract.timeout_ms);
@@ -196,7 +236,7 @@ async function attempt(db: DB, proposalId: string, actionId: string, h: Recovery
     res = { ok: false, state: "unknown", detail: `Handler error/timeout: ${String(err)}` };
   }
   const result = kind === "verify" ? res.state ?? "unknown" : res.unavailable ? "unavailable" : res.ok ? "success" : "failed";
-  db.prepare("UPDATE attempts SET result = ?, detail = ?, ended_at = ? WHERE id = ?").run(result, res.detail, now(), id);
+  await db.query("update attempts set result = $1, detail = $2, ended_at = now() where id = $3", [result, res.detail, id]);
   return { duplicate: false as const, result, detail: res.detail };
 }
 
@@ -216,52 +256,85 @@ async function runVerify(db: DB, proposalId: string, h: RecoveryHandler, payload
 async function autoRetry(deps: PipelineDeps, projectId: string, incidentId: string, proposalId: string, h: RecoveryHandler, payload: HandlerPayload) {
   const { db } = deps;
   const sleep = deps.sleep ?? defaultSleep;
-  db.prepare("UPDATE proposals SET status = 'executing' WHERE id = ?").run(proposalId);
-  setIncident(db, incidentId, { status: "recovering", severity: "low" });
+  await db.query("update proposals set status = 'executing' where id = $1", [proposalId]);
+  await setIncident(db, incidentId, { status: "recovering", severity: "low" });
+
   for (let n = 0; n < DEFAULT_RULES.max_auto_retries; n++) {
     await sleep(backoffMs(n, deps.backoffBaseMs ?? 250));
     const r = await attempt(db, proposalId, `${proposalId}:retry:${n}`, h, "execute", () => h.execute(payload));
     if (r.duplicate) return;
-    audit(db, projectId, "scout", "recovery.attempt", incidentId, { n, result: r.result });
+    await audit(db, projectId, "scout", "recovery.attempt", incidentId, { n, result: r.result });
     if (r.result === "success") {
       const v = await runVerify(db, proposalId, h, payload, String(n));
       const recovered = v.result === "completed";
-      db.prepare("UPDATE proposals SET status = ? WHERE id = ?").run(recovered ? "done" : "unverified", proposalId);
-      setIncident(db, incidentId, { status: recovered ? "recovered" : "outcome_unknown" });
-      audit(db, projectId, "scout", recovered ? "recovery.verified" : "recovery.unverified", incidentId, { detail: v.detail });
+      await db.query("update proposals set status = $1 where id = $2", [recovered ? "done" : "unverified", proposalId]);
+      await setIncident(db, incidentId, { status: recovered ? "recovered" : "outcome_unknown" });
+      await audit(db, projectId, "scout", recovered ? "recovery.verified" : "recovery.unverified", incidentId, { detail: v.detail });
       return;
     }
     if (r.result === "unavailable") break;
   }
-  // Budget exhausted: escalate to a human.
-  db.prepare("UPDATE proposals SET status = 'exhausted' WHERE id = ?").run(proposalId);
-  const d = evaluate({
+
+  // Budget exhausted: escalate to a human instead of looping.
+  await db.query("update proposals set status = 'exhausted' where id = $1", [proposalId]);
+  const next = evaluate({
     operation: { name: payload.operation, idempotent: h.contract.idempotent, side_effect: h.contract.side_effect },
     error: { class: "http_5xx" },
     handler: h.contract,
     attempts_so_far: DEFAULT_RULES.max_auto_retries,
     assessment: null,
   });
-  const next = createProposal(db, incidentId, h, d, payload);
-  awaitApproval(db, incidentId, next, d.risk);
+  const nextId = await createProposal(db, incidentId, h, next, payload);
+  await awaitApproval(db, incidentId, nextId, next.risk);
+  const built = await buildContext(db, incidentId);
+  if (built) await raiseTicket(deps, projectId, incidentId, built.ctx, h, next);
 }
 
 async function verifyFirst(deps: PipelineDeps, projectId: string, incidentId: string, proposalId: string, h: RecoveryHandler, payload: HandlerPayload, d: Decision) {
   const { db } = deps;
-  db.prepare("UPDATE proposals SET status = 'verifying' WHERE id = ?").run(proposalId);
-  setIncident(db, incidentId, { status: "verifying", severity: d.risk });
+  await db.query("update proposals set status = 'verifying' where id = $1", [proposalId]);
+  await setIncident(db, incidentId, { status: "verifying", severity: d.risk });
   const v = await runVerify(db, proposalId, h, payload, "pre");
-  audit(db, projectId, "scout", "verify_first.result", incidentId, { state: v.result, detail: v.detail });
+  await audit(db, projectId, "scout", "verify_first.result", incidentId, { state: v.result, detail: v.detail });
   if (v.result === "completed") {
-    // The side effect already happened. Retrying would duplicate it.
-    db.prepare("UPDATE proposals SET status = 'done' WHERE id = ?").run(proposalId);
-    setIncident(db, incidentId, { status: "resolved_no_retry" });
-    audit(db, projectId, "scout", "duplicate_prevented", incidentId, { detail: v.detail });
+    await db.query("update proposals set status = 'done' where id = $1", [proposalId]);
+    await setIncident(db, incidentId, { status: "resolved_no_retry" });
+    await audit(db, projectId, "scout", "duplicate_prevented", incidentId, { detail: v.detail });
     return;
   }
-  db.prepare("UPDATE proposals SET status = 'superseded' WHERE id = ?").run(proposalId);
-  const next = createProposal(db, incidentId, h, { ...d, outcome: "REQUIRE_APPROVAL", reasons: [...d.reasons, `Verification result: ${v.result}. ${v.detail}`] }, payload);
-  awaitApproval(db, incidentId, next, d.risk);
+  await db.query("update proposals set status = 'superseded' where id = $1", [proposalId]);
+  const next = await createProposal(db, incidentId, h, { ...d, outcome: "REQUIRE_APPROVAL", reasons: [...d.reasons, `Verification result: ${v.result}. ${v.detail}`] }, payload);
+  await awaitApproval(db, incidentId, next, d.risk);
+  const built = await buildContext(db, incidentId);
+  if (built) await raiseTicket(deps, projectId, incidentId, built.ctx, h, d);
+}
+
+/** One ticket per incident, only when a human is actually needed. */
+async function raiseTicket(deps: PipelineDeps, projectId: string, incidentId: string, ctx: IncidentContext, handler: RecoveryHandler | null, d: Decision) {
+  const { db, adapters } = deps;
+  const issues = adapters.issues;
+  if (!issues?.configured()) return;
+  const existing = await db.one<{ issue_url: string | null }>("select issue_url from incidents where id = $1", [incidentId]);
+  if (existing?.issue_url) return;
+
+  const base = process.env.SCOUT_PUBLIC_URL?.replace(/\/$/, "");
+  const body = [
+    `**Incident:** \`${incidentId}\``,
+    `**Decision:** ${d.outcome} (risk ${d.risk}, policy ${POLICY_VERSION})`,
+    `**Operation:** \`${ctx.operation.name}\` — side effect \`${ctx.operation.side_effect}\`, ${ctx.operation.idempotent ? "idempotent" : "not idempotent"}`,
+    `**Error:** ${ctx.error.class}${ctx.error.http_status ? ` (HTTP ${ctx.error.http_status})` : ""}`,
+    "",
+    "**Why:**",
+    ...d.reasons.map((r) => `- ${r}`),
+    "",
+    base ? `[Open the Evidence Passport](${base}/app/evidence/${incidentId})` : "",
+    "",
+    "_Filed by SCOUT. The decision came from a deterministic policy; no model output can authorise an action._",
+  ].join("\n");
+
+  const r = await issues.file({ incidentId, title: `SCOUT: ${d.outcome} — ${ctx.operation.name} (${ctx.error.class})`, body, labels: ["scout"] });
+  await audit(db, projectId, "scout", r.ok ? "ticket.filed" : "ticket.failed", incidentId, { url: r.url, note: r.note });
+  if (r.ok && r.url) await db.query("update incidents set issue_url = $1 where id = $2", [r.url, incidentId]);
 }
 
 export type ApprovalResult = { ok: true; status: string } | { ok: false; code: number; error: string };
@@ -271,70 +344,83 @@ export async function decideApproval(
   args: { incidentId: string; proposalId: string; payloadHash: string; approver: string; decision: "approve" | "reject" | "keep_paused"; reason?: string },
 ): Promise<ApprovalResult> {
   const { db, registry } = deps;
-  const p = db.prepare("SELECT * FROM proposals WHERE id = ? AND incident_id = ?").get(args.proposalId, args.incidentId) as any;
-  const inc = db.prepare("SELECT project_id FROM incidents WHERE id = ?").get(args.incidentId) as any;
+  const p = await db.one("select * from proposals where id = $1 and incident_id = $2", [args.proposalId, args.incidentId]);
+  const inc = await db.one("select project_id from incidents where id = $1", [args.incidentId]);
   if (!p || !inc) return { ok: false, code: 404, error: "proposal not found" };
-  const reject = (code: number, error: string) => {
-    audit(db, inc.project_id, args.approver, "approval.rejected_request", p.id, { error });
+
+  const reject = async (code: number, error: string) => {
+    await audit(db, inc.project_id, args.approver, "approval.rejected_request", p.id, { error });
     return { ok: false as const, code, error };
   };
   if (p.status !== "awaiting_approval") return reject(409, `proposal is ${p.status}, not awaiting approval`);
-  if (p.expires_at && p.expires_at < now()) {
-    db.prepare("UPDATE proposals SET status = 'expired' WHERE id = ?").run(p.id);
+  if (p.expires_at && new Date(p.expires_at) < new Date()) {
+    await db.query("update proposals set status = 'expired' where id = $1", [p.id]);
     return reject(410, "approval window expired; a new proposal is required");
   }
   if (p.policy_version !== POLICY_VERSION) return reject(409, "policy version changed since proposal; re-evaluate");
-  if (sha256(p.payload) !== p.payload_hash) return reject(409, "stored payload integrity check failed");
+  // jsonb normalises key order, so re-hash the canonical form rather than the raw column.
+  if (sha256(stableStringify(asJson(p.payload))) !== p.payload_hash) return reject(409, "stored payload integrity check failed");
   if (args.payloadHash !== p.payload_hash) return reject(409, "payload hash mismatch: approval is bound to the exact action shown");
 
-  db.prepare("INSERT INTO approvals (id, proposal_id, approver, decision, reason, payload_hash, created_at) VALUES (?,?,?,?,?,?,?)").run(
-    newId("apv"), p.id, args.approver, args.decision, args.reason ?? null, p.payload_hash, now(),
-  );
-  audit(db, inc.project_id, args.approver, `approval.${args.decision}`, p.id, { reason: args.reason ?? null });
+  await db.query("insert into approvals (id, proposal_id, approver, decision, reason, payload_hash) values ($1,$2,$3,$4,$5,$6)", [
+    newId("apv"),
+    p.id,
+    args.approver,
+    args.decision,
+    args.reason ?? null,
+    p.payload_hash,
+  ]);
+  await audit(db, inc.project_id, args.approver, `approval.${args.decision}`, p.id, { reason: args.reason ?? null });
 
   if (args.decision === "keep_paused") return { ok: true, status: "awaiting_approval" };
   if (args.decision === "reject") {
-    db.prepare("UPDATE proposals SET status = 'rejected' WHERE id = ?").run(p.id);
-    setIncident(db, args.incidentId, { status: "rejected" });
+    await db.query("update proposals set status = 'rejected' where id = $1", [p.id]);
+    await setIncident(db, args.incidentId, { status: "rejected" });
     return { ok: true, status: "rejected" };
   }
 
   const h = p.handler_id ? registry.byId(p.handler_id) : null;
   if (!h) return reject(409, "no registered handler for this proposal; nothing to execute");
-  const payload = (JSON.parse(p.payload) as { payload: HandlerPayload }).payload;
-  db.prepare("UPDATE proposals SET status = 'executing' WHERE id = ?").run(p.id);
-  setIncident(db, args.incidentId, { status: "recovering" });
+  const payload = asJson<{ payload: HandlerPayload }>(p.payload).payload;
 
-  // For side effects with verification: check again right before executing (state may have changed).
+  await db.query("update proposals set status = 'executing' where id = $1", [p.id]);
+  await setIncident(db, args.incidentId, { status: "recovering" });
+
+  // For a side effect that can be checked, look again right before acting: state may have moved.
   if (h.verify && h.contract.side_effect !== "read" && h.contract.side_effect !== "none") {
     const pre = await runVerify(db, p.id, h, payload, "pre-exec");
     if (pre.result === "completed" && h.contract.side_effect !== "destructive") {
-      db.prepare("UPDATE proposals SET status = 'done' WHERE id = ?").run(p.id);
-      setIncident(db, args.incidentId, { status: "resolved_no_retry" });
-      audit(db, inc.project_id, "scout", "duplicate_prevented", args.incidentId, { detail: pre.detail });
+      await db.query("update proposals set status = 'done' where id = $1", [p.id]);
+      await setIncident(db, args.incidentId, { status: "resolved_no_retry" });
+      await audit(db, inc.project_id, "scout", "duplicate_prevented", args.incidentId, { detail: pre.detail });
       return { ok: true, status: "resolved_no_retry" };
     }
   }
+
   const r = await attempt(db, p.id, `${p.id}:approved`, h, "execute", () => h.execute(payload));
   if (r.duplicate) return { ok: true, status: "recovering" };
   if (r.result !== "success") {
-    db.prepare("UPDATE proposals SET status = ? WHERE id = ?").run(r.result, p.id);
-    setIncident(db, args.incidentId, { status: r.result === "unavailable" ? "recovery_unavailable" : "recovery_failed" });
-    return { ok: true, status: r.result === "unavailable" ? "recovery_unavailable" : "recovery_failed" };
+    await db.query("update proposals set status = $1 where id = $2", [r.result, p.id]);
+    const status = r.result === "unavailable" ? "recovery_unavailable" : "recovery_failed";
+    await setIncident(db, args.incidentId, { status });
+    return { ok: true, status };
   }
   const v = await runVerify(db, p.id, h, payload, "post");
   const recovered = v.result === "completed";
-  db.prepare("UPDATE proposals SET status = ? WHERE id = ?").run(recovered ? "done" : "unverified", p.id);
-  setIncident(db, args.incidentId, { status: recovered ? "recovered" : "outcome_unknown" });
+  await db.query("update proposals set status = $1 where id = $2", [recovered ? "done" : "unverified", p.id]);
+  await setIncident(db, args.incidentId, { status: recovered ? "recovered" : "outcome_unknown" });
   return { ok: true, status: recovered ? "recovered" : "outcome_unknown" };
 }
 
 async function remember(deps: PipelineDeps, incidentId: string, ctx: IncidentContext) {
   const { db, adapters } = deps;
-  const inc = db.prepare("SELECT status FROM incidents WHERE id = ?").get(incidentId) as { status: string };
+  const inc = await db.one<{ status: string; project_id: string }>("select status, project_id from incidents where id = $1", [incidentId]);
+  if (!inc) return;
   const verified = inc.status === "recovered" || inc.status === "resolved_no_retry";
-  const p = db.prepare("SELECT outcome FROM proposals WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1").get(incidentId) as any;
+  const p = await db.one<{ outcome: string }>("select outcome from proposals where incident_id = $1 order by created_at desc limit 1", [incidentId]);
   const summary = `${ctx.operation.name} failed with ${ctx.error.class}${ctx.error.http_status ? ` ${ctx.error.http_status}` : ""} (side effect: ${ctx.operation.side_effect}). Policy: ${p?.outcome}. Outcome: ${inc.status}.`;
+  const status = verified ? "verified" : "observed";
+
   try {
     const r = await adapters.memory.upsert({
       id: incidentId,
@@ -343,18 +429,20 @@ async function remember(deps: PipelineDeps, incidentId: string, ctx: IncidentCon
         error_signature: ctx.error_signature,
         operation: ctx.operation.name,
         runtime: ctx.runtime,
-        verification_status: verified ? "verified" : "observed",
+        verification_status: status,
         outcome: inc.status,
-        simulated: ctx.simulated,
-        created_at: now(),
+        created_at: nowIso(),
       },
     });
-    db.prepare("INSERT INTO memory_refs (id, incident_id, kind, vector_id, status, detail, created_at) VALUES (?,?,?,?,?,?,?)").run(
-      newId("mem"), incidentId, "upsert", r.status === "ok" ? incidentId : null, r.status === "ok" ? (verified ? "verified" : "observed") : "unavailable", JSON.stringify({ summary, note: r.note }), now(),
+    await db.query(
+      `insert into memory_refs (id, incident_id, vector_id, provenance, verification_status, detail)
+       values ($1,$2,$3,$4,$5,$6)`,
+      [newId("mem"), incidentId, r.status === "ok" ? incidentId : null, "pinecone:upsert", r.status === "ok" ? status : "unavailable", JSON.stringify({ summary, note: r.note })],
     );
   } catch (err) {
-    db.prepare("INSERT INTO memory_refs (id, incident_id, kind, status, detail, created_at) VALUES (?,?,?,?,?,?)").run(
-      newId("mem"), incidentId, "upsert", "unavailable", JSON.stringify({ note: `Provider error: ${String(err)}` }), now(),
+    await db.query(
+      "insert into memory_refs (id, incident_id, provenance, verification_status, detail) values ($1,$2,'pinecone:upsert','unavailable',$3)",
+      [newId("mem"), incidentId, JSON.stringify({ note: `Provider error: ${String(err)}` })],
     );
   }
 }

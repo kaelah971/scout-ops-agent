@@ -1,0 +1,332 @@
+// HTTP surface: agent ingestion, the console API, and the server-rendered console.
+import { Hono } from "hono";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import type { DB } from "../db/pg.ts";
+import { ingest } from "../ingest.ts";
+import { processIncident, decideApproval, APPROVAL_TTL_MS } from "../pipeline.ts";
+import type { Adapters } from "../adapters/index.ts";
+import type { HandlerRegistry } from "../handlers/registry.ts";
+import { POLICY_VERSION, DEFAULT_RULES } from "../policy.ts";
+import { incidentDetail, passportJson, passportMarkdown } from "../evidence.ts";
+import { SESSION_COOKIE, issueSession, verifySession, bearer, projectForKey, issueProjectKey, safeEqual } from "./auth.ts";
+import * as ui from "../web/pages.ts";
+
+export interface AppDeps {
+  db: DB;
+  registry: HandlerRegistry;
+  adapters: Adapters;
+  adminToken: string;
+  projectId: string;
+  publicUrl?: string;
+  sleep?: (ms: number) => Promise<void>;
+  backoffBaseMs?: number;
+}
+
+type Vars = { projectId: string };
+
+export function createApp(deps: AppDeps) {
+  const { db, registry, adapters, adminToken, projectId } = deps;
+  const pipeline = { db, registry, adapters, sleep: deps.sleep, backoffBaseMs: deps.backoffBaseMs };
+
+  // Incidents are processed one at a time, after the event has been acknowledged.
+  let chain: Promise<unknown> = Promise.resolve();
+  const enqueue = (incidentId: string) => {
+    chain = chain.then(() => processIncident(pipeline, incidentId)).catch((err) => {
+      console.error(JSON.stringify({ msg: "pipeline.error", incidentId, error: String(err) }));
+    });
+    return chain;
+  };
+  const idle = () => chain;
+
+  const app = new Hono<{ Variables: Vars }>();
+  const integrations = () => ({
+    assessor: adapters.assessor.configured(),
+    memory: adapters.memory.configured(),
+    sprite: adapters.sprite.configured(),
+    issues: adapters.issues.configured(),
+  });
+  const chrome = async (): Promise<ui.Chrome> => {
+    const ws = await db.one<{ owner_email: string }>("select owner_email from workspaces order by created_at limit 1");
+    return { email: ws?.owner_email ?? "operator", integrations: integrations() };
+  };
+
+  // ---------- auth ----------
+  const operator = async (c: any, next: any) => {
+    const token = bearer(c.req.header("authorization"));
+    if (token && safeEqual(token, adminToken)) return next();
+    if (verifySession(adminToken, getCookie(c, SESSION_COOKIE))) return next();
+    return c.json({ error: "operator token required" }, 401);
+  };
+  const projectAuth = async (c: any, next: any) => {
+    if (c.req.query("key") || c.req.query("api_key")) return c.json({ error: "keys are not accepted in the URL" }, 400);
+    const key = bearer(c.req.header("authorization"));
+    const pid = key ? await projectForKey(db, key) : null;
+    if (!pid) return c.json({ error: "invalid or missing project key" }, 401);
+    c.set("projectId", pid);
+    await next();
+  };
+  const isOperator = (c: any) => {
+    const token = bearer(c.req.header("authorization"));
+    return (token && safeEqual(token, adminToken)) || verifySession(adminToken, getCookie(c, SESSION_COOKIE));
+  };
+
+  app.get("/healthz", (c) => c.json({ ok: true, policy_version: POLICY_VERSION, engine: db.engine() }));
+
+  // ---------- agent ingestion ----------
+  app.post("/v1/events", projectAuth, async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid JSON" }, 400);
+    }
+    const r = await ingest(db, c.get("projectId"), body);
+    if (!r.ok) return c.json({ error: r.error }, 400);
+    if (r.incident_id && !r.duplicate) void enqueue(r.incident_id);
+    return c.json({ ok: true, duplicate: r.duplicate, event_id: r.event_id, incident_id: r.incident_id });
+  });
+
+  // The agent's own view of the verdict: no diagnosis, no evidence, no policy internals.
+  app.get("/v1/incidents/:id/outcome", projectAuth, async (c) => {
+    const pid = c.get("projectId");
+    const inc = await db.one("select id, status, run_id from incidents where id = $1 and project_id = $2", [c.req.param("id"), pid]);
+    if (!inc) return c.json({ error: "not found" }, 404);
+    const props = await db.query<{ outcome: string }>("select outcome from proposals where incident_id = $1 order by created_at", [inc.id]);
+    const settled = new Set(["recovered", "resolved_no_retry", "blocked", "awaiting_approval", "outcome_unknown", "failed", "rejected", "recovery_unavailable", "recovery_failed"]);
+    return c.json({
+      incident_id: inc.id,
+      run_id: inc.run_id,
+      decision: props.length ? props[props.length - 1].outcome : null,
+      status: inc.status,
+      settled: settled.has(inc.status),
+      agent_may_continue: inc.status === "recovered" || inc.status === "resolved_no_retry",
+    });
+  });
+
+  // ---------- console JSON API ----------
+  const api = new Hono<{ Variables: Vars }>();
+  api.use("*", operator);
+
+  api.get("/overview", async (c) => {
+    const count = async (sql: string, ...p: unknown[]) => Number((await db.one<{ n: string }>(sql, p))?.n ?? 0);
+    return c.json({
+      agents: await count("select count(*) n from agents where project_id = $1", projectId),
+      runs: await count("select count(*) n from runs where project_id = $1", projectId),
+      active_runs: await count("select count(*) n from runs where project_id = $1 and status = 'running'", projectId),
+      incidents: await count("select count(*) n from incidents where project_id = $1", projectId),
+      awaiting_approval: await count("select count(*) n from incidents where project_id = $1 and status = 'awaiting_approval'", projectId),
+      recovered: await count("select count(*) n from incidents where project_id = $1 and status in ('recovered','resolved_no_retry')", projectId),
+      blocked: await count("select count(*) n from incidents where project_id = $1 and status = 'blocked'", projectId),
+      integrations: integrations(),
+    });
+  });
+  api.get("/agents", async (c) =>
+    c.json(
+      await db.query(
+        `select a.*, (select count(*) from runs r where r.agent_id = a.id) as runs,
+                (select count(*) from incidents i join runs r on r.id = i.run_id where r.agent_id = a.id) as incidents
+         from agents a where a.project_id = $1 order by a.last_seen_at desc nulls last`,
+        [projectId],
+      ),
+    ),
+  );
+  api.get("/runs/:id", async (c) => {
+    const run = await db.one("select r.*, a.name as agent_name from runs r join agents a on a.id=r.agent_id where r.id = $1 and r.project_id = $2", [c.req.param("id"), projectId]);
+    if (!run) return c.json({ error: "not found" }, 404);
+    return c.json({ run, steps: await db.query("select * from steps where run_id = $1 order by sequence", [run.id]) });
+  });
+  api.get("/incidents", async (c) => {
+    const status = c.req.query("status");
+    const rows = await db.query(
+      `select i.*, (select p.outcome from proposals p where p.incident_id = i.id order by p.created_at desc limit 1) as decision,
+              a.name as agent_name
+       from incidents i join runs r on r.id = i.run_id join agents a on a.id = r.agent_id
+       where i.project_id = $1 and ($2::text is null or i.status = $2)
+       order by i.created_at desc limit 200`,
+      [projectId, status && status !== "all" ? status : null],
+    );
+    return c.json(rows);
+  });
+  api.get("/incidents/:id", async (c) => {
+    const d = await incidentDetail(db, projectId, c.req.param("id"));
+    return d ? c.json(passportJson(d)) : c.json({ error: "not found" }, 404);
+  });
+  api.get("/incidents/:id/passport", async (c) => {
+    const d = await incidentDetail(db, projectId, c.req.param("id"));
+    if (!d) return c.json({ error: "not found" }, 404);
+    return c.req.query("format") === "md" ? c.text(passportMarkdown(d)) : c.json(passportJson(d));
+  });
+  api.post("/incidents/:id/approve", async (c) => {
+    const b = (await c.req.json().catch(() => ({}))) as any;
+    if (!["approve", "reject", "keep_paused"].includes(b.decision)) return c.json({ error: "decision must be approve|reject|keep_paused" }, 400);
+    if (typeof b.payload_hash !== "string" || typeof b.proposal_id !== "string") return c.json({ error: "proposal_id and payload_hash required" }, 400);
+    const r = await decideApproval(pipeline, {
+      incidentId: c.req.param("id"),
+      proposalId: b.proposal_id,
+      payloadHash: b.payload_hash,
+      approver: String(b.approver ?? "operator").slice(0, 60),
+      decision: b.decision,
+      reason: typeof b.reason === "string" ? b.reason.slice(0, 500) : undefined,
+    });
+    return r.ok ? c.json(r) : c.json({ error: r.error }, r.code as any);
+  });
+  api.get("/handlers", (c) => c.json(registry.list()));
+  api.get("/policies", (c) => c.json({ version: POLICY_VERSION, rules: DEFAULT_RULES, approval_ttl_ms: APPROVAL_TTL_MS }));
+  api.get("/integrations", (c) => c.json(integrations()));
+  api.get("/keys", async (c) => c.json(await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id = $1 order by created_at desc", [projectId])));
+  api.post("/keys", async (c) => {
+    const b = (await c.req.json().catch(() => ({}))) as any;
+    const key = await issueProjectKey(db, projectId, String(b.label ?? "api").slice(0, 60));
+    return c.json({ key, note: "shown once" }, 201);
+  });
+  api.delete("/keys/:id", async (c) => {
+    await db.query("update project_keys set revoked_at = now() where id = $1 and project_id = $2 and revoked_at is null", [c.req.param("id"), projectId]);
+    return c.json({ ok: true });
+  });
+  app.route("/v1", api);
+
+  // ---------- console pages ----------
+  app.get("/login", (c) => c.html(ui.loginPage()));
+  app.post("/login", async (c) => {
+    const form = await c.req.parseBody();
+    const token = String(form.token ?? "");
+    if (!safeEqual(token, adminToken)) return c.html(ui.loginPage("That token was not accepted."), 401);
+    setCookie(c, SESSION_COOKIE, issueSession(adminToken), { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.url.startsWith("https") });
+    return c.redirect("/app");
+  });
+  app.get("/logout", (c) => {
+    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    return c.redirect("/");
+  });
+
+  const page = async (c: any, render: () => Promise<string>) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    return c.html(await render());
+  };
+
+  app.get("/", async (c) => {
+    const count = async (sql: string) => Number((await db.one<{ n: string }>(sql, [projectId]))?.n ?? 0);
+    return c.html(
+      ui.landingPage({
+        agents: await count("select count(*) n from agents where project_id = $1"),
+        incidents: await count("select count(*) n from incidents where project_id = $1"),
+        recovered: await count("select count(*) n from incidents where project_id = $1 and status in ('recovered','resolved_no_retry')"),
+        blocked: await count("select count(*) n from incidents where project_id = $1 and status = 'blocked'"),
+        waiting: await count("select count(*) n from incidents where project_id = $1 and status = 'awaiting_approval'"),
+      }),
+    );
+  });
+
+  app.get("/app", (c) =>
+    page(c, async () => {
+      const count = async (sql: string) => Number((await db.one<{ n: string }>(sql, [projectId]))?.n ?? 0);
+      const incidents = await db.query(
+        `select i.*, (select p.outcome from proposals p where p.incident_id = i.id order by p.created_at desc limit 1) as decision, a.name as agent_name
+         from incidents i join runs r on r.id=i.run_id join agents a on a.id=r.agent_id
+         where i.project_id = $1 order by i.created_at desc limit 8`,
+        [projectId],
+      );
+      return ui.overviewPage(await chrome(), {
+        counts: {
+          agents: await count("select count(*) n from agents where project_id = $1"),
+          runs: await count("select count(*) n from runs where project_id = $1"),
+          active: await count("select count(*) n from runs where project_id = $1 and status='running'"),
+          incidents: await count("select count(*) n from incidents where project_id = $1"),
+          waiting: await count("select count(*) n from incidents where project_id = $1 and status='awaiting_approval'"),
+        },
+        incidents: incidents.map((i: any) => ({ ...i, operation: String(i.error_signature).split(":")[0] })),
+      });
+    }),
+  );
+
+  app.get("/app/agents", (c) =>
+    page(c, async () => {
+      const agents = await db.query(
+        `select a.*, (select count(*) from runs r where r.agent_id=a.id) as runs,
+                (select count(*) from incidents i join runs r on r.id=i.run_id where r.agent_id=a.id) as incidents
+         from agents a where a.project_id = $1 order by a.last_seen_at desc nulls last`,
+        [projectId],
+      );
+      return ui.agentsPage(await chrome(), agents, deps.publicUrl ?? "http://localhost:8080");
+    }),
+  );
+
+  app.get("/app/incidents", (c) =>
+    page(c, async () => {
+      const status = c.req.query("status") ?? "all";
+      const rows = await db.query(
+        `select i.*, (select p.outcome from proposals p where p.incident_id = i.id order by p.created_at desc limit 1) as decision, a.name as agent_name
+         from incidents i join runs r on r.id=i.run_id join agents a on a.id=r.agent_id
+         where i.project_id = $1 and ($2::text is null or i.status = $2) order by i.created_at desc limit 200`,
+        [projectId, status === "all" ? null : status],
+      );
+      return ui.incidentsPage(await chrome(), rows.map((i: any) => ({ ...i, operation: String(i.error_signature).split(":")[0] })), status);
+    }),
+  );
+
+  app.get("/app/incidents/:id", (c) =>
+    page(c, async () => {
+      const d = await incidentDetail(db, projectId, c.req.param("id"));
+      if (!d) return ui.overviewPage(await chrome(), { counts: {}, incidents: [] });
+      return ui.incidentPage(await chrome(), d, registry.list());
+    }),
+  );
+
+  app.post("/app/incidents/:id/approve", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    const form = await c.req.parseBody();
+    const decision = String(form.decision ?? "") as "approve" | "reject" | "keep_paused";
+    if (["approve", "reject", "keep_paused"].includes(decision)) {
+      await decideApproval(pipeline, {
+        incidentId: c.req.param("id"),
+        proposalId: String(form.proposal_id ?? ""),
+        payloadHash: String(form.payload_hash ?? ""),
+        approver: "operator",
+        decision,
+        reason: String(form.reason ?? "").slice(0, 500) || undefined,
+      });
+    }
+    return c.redirect(`/app/incidents/${c.req.param("id")}`);
+  });
+
+  app.get("/app/runs/:id", (c) =>
+    page(c, async () => {
+      const run = await db.one("select r.*, a.name as agent_name from runs r join agents a on a.id=r.agent_id where r.id=$1 and r.project_id=$2", [c.req.param("id"), projectId]);
+      if (!run) return ui.overviewPage(await chrome(), { counts: {}, incidents: [] });
+      return ui.runPage(await chrome(), run, await db.query("select * from steps where run_id=$1 order by sequence", [run.id]));
+    }),
+  );
+
+  app.get("/app/policies", (c) => page(c, async () => ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list())));
+
+  app.get("/app/keys", (c) =>
+    page(c, async () => ui.keysPage(await chrome(), await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id=$1 order by created_at desc", [projectId]))),
+  );
+
+  app.post("/app/keys", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    const form = await c.req.parseBody();
+    const key = await issueProjectKey(db, projectId, String(form.label ?? "console").slice(0, 60));
+    const keys = await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id=$1 order by created_at desc", [projectId]);
+    return c.html(ui.keysPage(await chrome(), keys, key));
+  });
+
+  app.post("/app/keys/:id/revoke", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    await db.query("update project_keys set revoked_at = now() where id=$1 and project_id=$2", [c.req.param("id"), projectId]);
+    return c.redirect("/app/keys");
+  });
+
+  app.get("/app/evidence/:id", (c) =>
+    page(c, async () => {
+      const d = await incidentDetail(db, projectId, c.req.param("id").replace(/\.md$/, ""));
+      if (!d) return ui.overviewPage(await chrome(), { counts: {}, incidents: [] });
+      return ui.evidencePage(await chrome(), passportMarkdown(d), d.incident.id);
+    }),
+  );
+  app.get("/app/evidence/:id.md", (c) => c.redirect(`/app/evidence/${c.req.param("id")}`));
+
+  return { app, enqueue, idle };
+}
+
+export type App = ReturnType<typeof createApp>;
