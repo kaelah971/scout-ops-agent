@@ -1,23 +1,23 @@
 # Proof ledger
 
-Status values: planned → implemented → demonstrated → verified. Nothing is promoted without a test or a reproducible run.
+Status values: planned → implemented → demonstrated → verified. Nothing is promoted without a test or a reproducible run against the real thing.
 
 | Capability | Status | Proof | Limit |
 |---|---|---|---|
-| Universal ingestion (SDK + HTTPS) | implemented, tested | `test/e2e.test.ts` (auth, validation, replay x20, out-of-order) and `examples/demo-agent.ts` | Only instrumented agents |
-| Deterministic policy (4 outcomes) | implemented, tested | `test/policy.test.ts` (every branch; assessment can only tighten) | Rules are v1, hand-written |
-| Safe auto-retry + verify (503) | demonstrated | e2e "scenario 503"; demo run → `recovered` | Registered idempotent handler only |
-| Payment timeout, no duplicate | demonstrated | e2e "payment timeout"; demo: 1 charge, 1 provider call | Needs a verification handler |
-| 403 blocked | demonstrated | e2e "scenario 403" | — |
-| Malicious payload treated as data | demonstrated | e2e "malicious payload": 0 executions | — |
-| Real-network recovery (no fixtures) | verified | `examples/live-agent.ts`: a real 403 from httpbin → `BLOCK` with no attempts; a real 503 → three real GETs, then escalation. `simulated: false` on both incidents | Only allowlisted hosts (`api.github.com`, `httpbin.org`); payment/CRM remain fixtures |
-| Approval bound to payload hash / single use | implemented, tested | e2e "approval bound to payload hash" | Single admin token, not per-user auth |
-| Evidence Passport (JSON + Markdown) | implemented, tested | `/v1/incidents/:id/passport` | — |
-| Redaction before storage | implemented, tested | e2e "redaction" | Pattern-based; can miss novel secret formats |
-| Fly Sprite adapter | implemented, partially verified | SCOUT runs as a service on the `scout` Sprite and the agent runs on `scout-target`; both scenarios ran over the public URL. Cross-Sprite `exec`/`checkpoint` needs `SPRITE_TOKEN` | Token not yet injected, so recovery reports "Sprite unavailable" instead of pretending |
-| Deployed on a Sprite | verified | `https://scout-b65pu.sprites.app/healthz` → `{"ok":true}`; service created with `sprite-env` and `--http-port 8080`, so it wakes on request and restarts after a cold boot | Single Sprite store (SQLite on the Sprite disk); no replication |
-| Jev assessment | replaced | TypeSafe requires paid credits, so the same typed question set is asked through any chat model (`OpenRouterAssessor`) and validated against a schema | The managed OpenRouter connector ships with 0 prepaid credits, so it currently returns `unavailable` — shown honestly, never guessed |
-| Pinecone memory | demonstrated | Incident memory reached through a **custom API connector** (`/v1/gateway/custom_api/...`): a later incident recalled three earlier ones with scores and provenance, and no key exists inside the Sprite | Namespace is shared per project; no per-agent isolation yet |
-| Impact | unverified | — | No user testing yet |
-
-All demo failures come from controlled fixtures in `src/sim.ts` and are labelled **SIMULATED TEST EVENT**.
+| Postgres system of record | verified | PGlite (Postgres 19) with the PRD's schema; `DATABASE_URL` swaps in a server without query changes; boot log reports `engine` | Single writer; no replication |
+| Tenant isolation | verified | `test/e2e.test.ts` — another project's key gets 404 on an incident and its outcome | Shared operator token; no per-user roles yet |
+| Versioned event ingestion | verified | 16 KiB cap, zod schema, `schema_version` rejection, replay ×20 stores one row | Instrumented agents only |
+| Flight Recorder | verified | runs/steps with out-of-order handling; a late `step_started` cannot overwrite a terminal status | Sequence is the agent's claim |
+| Deterministic policy | verified | `test/policy.test.ts` + e2e: AUTO_RETRY, VERIFY_FIRST, REQUIRE_APPROVAL, BLOCK; unknown operation fails closed | Rules are v1 and hand-written |
+| Real-network recovery | verified | deployed run: `http.read` against `https://httpbin.org/status/503` → three real GETs, three real 503s, then escalation; `https://httpbin.org/status/403` → BLOCK with zero attempts | Allowlisted hosts only (`api.github.com`, `httpbin.org`) |
+| Handler allowlist | verified | `test/handlers.test.ts`: non-https, non-allowlisted, lookalike host, `file://` all refused without a request leaving | Two handlers registered |
+| Verify-first, no duplicate | verified | payment timeout: verification finds the effect, `resolved_no_retry`, zero executions | Needs a verification contract |
+| Approval binding | verified | wrong payload hash → 409; correct hash executes once; second approve → 409; `approval.approve` in audit | 30-minute expiry, single operator identity |
+| Append-only audit | verified | database trigger raises on UPDATE/DELETE; e2e asserts both | Nothing prevents an operator truncating the table by hand |
+| Evidence Passport | verified | `/v1/incidents/:id/passport` (JSON) and `?format=md`, rendered at `/app/evidence/:id` | Not exportable to Box yet |
+| Incident memory (Pinecone) | verified | through the connector gateway: a live incident recalled three earlier ones with scores and provenance, then upserted its own outcome | Shared namespace per project |
+| GitHub tickets | implemented | `src/adapters/github.ts` files one issue per incident that needs a human | Connector not authorised in this org yet, so it reports `off` and stores nothing |
+| Typed assessment | implemented | `OpenRouterAssessor` validates a fixed question set against a schema; a non-JSON answer becomes `unavailable` | Fly's managed connector has 0 prepaid credits; TypeSafe requires paid credits. Shown as `off` |
+| Fly Sprite operations | implemented | `FlySprite` uses the Sprites SDK for `exec` and `checkpoint`; deployed service runs on a Sprite | Needs `SPRITE_TOKEN`; without it recovery reports `recovery_unavailable` |
+| Console | verified | `/`, `/app`, `/app/agents`, `/app/runs/:id`, `/app/incidents`, `/app/incidents/:id`, `/app/policies`, `/app/keys`, `/app/evidence/:id` all 200 behind the operator session | Server-rendered, no per-page permissions |
+| Impact | unverified | — | No independent testers yet; no ROI claim |
