@@ -4,7 +4,7 @@ Status values: planned → implemented → demonstrated → verified. Nothing is
 
 | Capability | Status | Proof | Limit |
 |---|---|---|---|
-| Postgres server (`DATABASE_URL`) | implemented | `pg` driver behind the same interface; `scripts/verify-postgres.ts` runs the real migrations, a full incident round-trip and the audit trigger against any Postgres URL, then cleans up | No server has been pointed at it yet: the Neon connector tap has not landed, so this path is unverified |
+| Postgres server (`DATABASE_URL`) | verified | Neon project `noisy-hat-63477911` provisioned through the Neon connector; `scripts/verify-postgres.ts` migrated 16 tables, round-tripped an incident and confirmed the audit trigger; the deployed service reports `engine: postgres` | The runtime credential is a `DATABASE_URL`, not a gateway-brokered one | `pg` driver behind the same interface; `scripts/verify-postgres.ts` runs the real migrations, a full incident round-trip and the audit trigger against any Postgres URL, then cleans up | No server has been pointed at it yet: the Neon connector tap has not landed, so this path is unverified |
 | Postgres system of record | verified | PGlite (Postgres 19) with the PRD's schema; `DATABASE_URL` swaps in a server without query changes; boot log reports `engine` | Single writer; no replication |
 | Tenant isolation | verified | `test/e2e.test.ts` — another project's key gets 404 on an incident and its outcome | Shared operator token; no per-user roles yet |
 | Versioned event ingestion | verified | 16 KiB cap, zod schema, `schema_version` rejection, replay ×20 stores one row | Instrumented agents only |
@@ -17,7 +17,7 @@ Status values: planned → implemented → demonstrated → verified. Nothing is
 | Append-only audit | verified | database trigger raises on UPDATE/DELETE; e2e asserts both | Nothing prevents an operator truncating the table by hand |
 | Evidence Passport | verified | `/v1/incidents/:id/passport` (JSON) and `?format=md`, rendered at `/app/evidence/:id` | Not exportable to Box yet |
 | Incident memory (Pinecone) | verified | through the connector gateway: a live incident recalled three earlier ones with scores and provenance, then upserted its own outcome | Shared namespace per project |
-| GitHub tickets | implemented | `src/adapters/github.ts` files one issue per incident that needs a human | Connector not authorised in this org yet, so it reports `off` and stores nothing |
+| GitHub tickets | verified | issues [#1](https://github.com/kaelah971/scout-ops-agent/issues/1) `BLOCK` and [#2](https://github.com/kaelah971/scout-ops-agent/issues/2) `REQUIRE_APPROVAL` filed by the running service, linked from the incident rows | One repo per deployment; no issue updates yet |
 | Typed assessment | implemented | `OpenRouterAssessor` validates a fixed question set against a schema; a non-JSON answer becomes `unavailable` | Fly's managed connector has 0 prepaid credits; TypeSafe requires paid credits. Shown as `off` |
 | Fly Sprite operations | implemented | `FlySprite` uses the Sprites SDK for `exec` and `checkpoint`; deployed service runs on a Sprite | Needs `SPRITE_TOKEN`; without it recovery reports `recovery_unavailable` |
 | Public sandbox | verified | `/start` on the deployed build: a 403 produced `BLOCK` with no attempts, a 503 produced `AUTO_RETRY` then `REQUIRE_APPROVAL`; the result page is signed per run and a tampered signature 404s | Rate limited per IP; only allowlisted hosts can be re-requested |

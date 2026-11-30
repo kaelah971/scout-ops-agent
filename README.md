@@ -29,6 +29,17 @@ The build specification is in [`docs/`](docs) (`01_SCOUT_Product_Idea.pdf` … `
 - Hono for HTTP. Server-rendered console, no client framework.
 - Sprites connector gateway for every provider credential.
 
+## Connectors
+
+Three are live on the deployed build, all free, all reached from inside the Sprite:
+
+| Connector | What it does | Credential |
+|---|---|---|
+| **Pinecone** | incident memory: recall similar failures, write the outcome back | brokered by the gateway (custom-API connector), no key in the Sprite |
+| **GitHub** | files one issue per incident that needs a human, with the decision and a passport link | brokered by the gateway (OAuth) |
+| **Neon** | Postgres for the system of record | OAuth provisions the project; the runtime connects with `DATABASE_URL`, which does contain the database password — Postgres speaks its own protocol, so the gateway cannot broker it |
+
+OpenRouter is provisioned but unfunded (Fly ships the managed connector with zero prepaid credits), so the assessment reports `unavailable` rather than a guess. TypeSafe requires paid credits. Neither is faked.
 ## Try it without an account
 
 `https://scout-b65pu.sprites.app/start` — pick an endpoint or paste one. SCOUT performs a **real** HTTPS request, records the run, and when it fails, shows the decision on a page scoped to that run by a signed link. Twelve checks an hour per IP; no token, no signup.
