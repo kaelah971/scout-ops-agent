@@ -71,3 +71,56 @@ test("policy: diff reports every changed key, not just the first", () => {
   const d = diffRules({ max_auto_retries: 3, min_confidence_for_auto: 0.5, high_risk_side_effects: ["payment"] }, { max_auto_retries: 3, min_confidence_for_auto: 0.8, high_risk_side_effects: ["payment", "destructive"] });
   assert.deepEqual(d.map((x) => x.key).sort(), ["high_risk_side_effects", "min_confidence_for_auto"]);
 });
+
+test("policy: a published change invalidates an approval granted under the old version", async () => {
+  const { createApp } = await import("../src/api/routes.ts");
+  const { HandlerRegistry } = await import("../src/handlers/registry.ts");
+  const { UnavailableAssessor, UnavailableMemory, UnavailableSprite } = await import("../src/adapters/index.ts");
+  const { hashKey } = await import("../src/api/auth.ts");
+  const KEY = "sk_policy_project_aaaaaaaa";
+  await db.query("insert into project_keys (id, project_id, prefix, key_hash) values ($1,$2,$3,$4)", [newId("key"), projectId, KEY.slice(0, 11), hashKey(KEY)]);
+
+  const imports = await import("../src/adapters/index.ts");
+  const reg = new HandlerRegistry();
+  reg.register({
+    contract: { id: "h.clean", operation: "workspace.cleanup", idempotent: true, side_effect: "destructive", can_verify: true, timeout_ms: 1000 },
+    description: "cleanup",
+    execute: async () => ({ ok: true, detail: "rm" }),
+    verify: async () => ({ state: "unknown" as const, detail: "unreadable" }),
+  });
+  const a = createApp({
+    db,
+    registry: reg,
+    adapters: { assessor: new UnavailableAssessor("none", "off"), memory: new UnavailableMemory("off"), sprite: new UnavailableSprite("off"), issues: { name: "none", configured: () => false, file: async () => ({ ok: false }) }, notifier: { name: "none", configured: () => false, send: async () => ({ ok: false }) }, vault: { name: "none", configured: () => false, upload: async () => ({ ok: false }) } },
+    adminToken: "owner-token",
+    projectId,
+    sleep: async () => {},
+    backoffBaseMs: 1,
+  });
+
+  const res = await a.app.request("/v1/events", {
+    method: "POST",
+    headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      schema_version: "1", event_id: newId("ev"), occurred_at: new Date().toISOString(),
+      agent_id: "a", run_id: newId("run"), event_type: "step_failed", step_id: "s", sequence: 1,
+      operation: { name: "workspace.cleanup", idempotent: true, side_effect: "destructive" },
+      error: { class: "http_5xx", http_status: 500 },
+    }),
+  });
+  const { incident_id } = (await res.json()) as any;
+  await a.idle();
+  const prop = await db.one<any>("select id, payload_hash, policy_version from proposals where incident_id = $1 order by created_at desc limit 1", [incident_id]);
+
+  // A rule change after the approval was requested.
+  const published = await publishPolicy(db, { projectId, rules: { max_auto_retries: 2 }, actor: "owner@x.dev" });
+  assert.ok(published.version);
+
+  const approve = await a.app.request(`/v1/incidents/${incident_id}/approve`, {
+    method: "POST",
+    headers: { authorization: "Bearer owner-token", "content-type": "application/json" },
+    body: JSON.stringify({ proposal_id: prop.id, payload_hash: prop.payload_hash, decision: "approve" }),
+  });
+  assert.equal(approve.status, 409);
+  assert.match(((await approve.json()) as any).error, /policy moved/);
+});

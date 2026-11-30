@@ -298,7 +298,9 @@ async function autoRetry(deps: PipelineDeps, projectId: string, incidentId: stri
   await db.query("update proposals set status = 'executing' where id = $1", [proposalId]);
   await setIncident(db, incidentId, { status: "recovering", severity: "low" });
 
-  for (let n = 0; n < DEFAULT_RULES.max_auto_retries; n++) {
+  // The budget is policy, not a constant: a tighter rule stops the loop sooner.
+  const livePolicy = await activePolicy(db, projectId);
+  for (let n = 0; n < livePolicy.rules.max_auto_retries; n++) {
     await sleep(backoffMs(n, deps.backoffBaseMs ?? 250));
     const r = await attempt(db, proposalId, `${proposalId}:retry:${n}`, h, "execute", () => h.execute(payload));
     if (r.duplicate) return;
@@ -324,16 +326,15 @@ async function autoRetry(deps: PipelineDeps, projectId: string, incidentId: stri
 
   // Budget exhausted: escalate to a human instead of looping.
   await db.query("update proposals set status = 'exhausted' where id = $1", [proposalId]);
-  const policy = await activePolicy(db, projectId);
   const next = evaluate({
     operation: { name: payload.operation, idempotent: h.contract.idempotent, side_effect: h.contract.side_effect },
     error: { class: "http_5xx" },
     handler: h.contract,
-    attempts_so_far: policy.rules.max_auto_retries,
+    attempts_so_far: livePolicy.rules.max_auto_retries,
     assessment: null,
-    rules: policy.rules,
+    rules: livePolicy.rules,
   });
-  next.policy_version = policy.version;
+  next.policy_version = livePolicy.version;
   const nextId = await createProposal(db, incidentId, h, next, payload);
   await awaitApproval(db, incidentId, nextId, next.risk);
   const built = await buildContext(db, incidentId);
