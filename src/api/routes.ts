@@ -12,6 +12,7 @@ import { SESSION_COOKIE, issueSession, verifySession, bearer, projectForKey, iss
 import { createHmac, randomUUID } from "node:crypto";
 import { isReadAllowed } from "../handlers/registry.ts";
 import { handlerFromConfig, safeEndpoint, type HandlerConfigRow } from "../handlers/config.ts";
+import { listGatewayConnectors } from "../adapters/gateway.ts";
 import { newId } from "../domain/ids.ts";
 import * as ui from "../web/pages.ts";
 
@@ -386,6 +387,25 @@ export function createApp(deps: AppDeps) {
         [projectId],
       );
       return ui.agentsPage(await chrome(), agents, deps.publicUrl ?? "http://localhost:8080");
+    }),
+  );
+
+  app.get("/app/connectors", (c) =>
+    page(c, async () => {
+      const seen = await listGatewayConnectors();
+      const used: Record<string, string> = {
+        custom_api: adapters.memory.configured() ? "incident memory (Pinecone)" : "",
+        github: adapters.issues.configured() ? "tickets" : "",
+        neon: process.env.DATABASE_URL ? "system of record" : "",
+        slack: adapters.notifier.configured() ? "alerts" : "",
+        slack_bot: adapters.notifier.configured() ? "alerts" : "",
+        openrouter: adapters.assessor.configured() ? "assessment" : "",
+      };
+      return ui.connectorsPage(
+        await chrome(),
+        seen.connectors.map((k) => ({ provider: k.provider, connected: true, account: k.account, usedFor: used[k.provider] || "available, unused" })),
+        seen.ok ? undefined : `Could not read the gateway list: ${seen.note}`
+      );
     }),
   );
 

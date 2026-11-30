@@ -71,7 +71,7 @@ function shell(title: string, body: string, c?: Chrome) {
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
 <style>${CSS}</style></head><body>
 ${c ? `<header class="top"><span class="brand">SCOUT</span><nav>
-<a href="/app">Overview</a><a href="/app/agents">Agents</a><a href="/app/incidents">Incidents</a><a href="/app/handlers">Handlers</a><a href="/app/policies">Policy</a><a href="/app/keys">Keys</a>
+<a href="/app">Overview</a><a href="/app/agents">Agents</a><a href="/app/incidents">Incidents</a><a href="/app/handlers">Handlers</a><a href="/app/connectors">Connectors</a><a href="/app/policies">Policy</a><a href="/app/keys">Keys</a>
 </nav><span style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${chips}
 <a href="/logout" class="mono" style="text-decoration:none">sign out</a></span></header>` : ""}
 <main>${body}</main></body></html>`;
@@ -180,6 +180,21 @@ export function agentPage(c: Chrome, agent: any, runs: any[], incidents: any[]) 
 <dt>Status</dt><dd>${pill(agent.status)}</dd><dt>Last seen</dt><dd>${when(agent.last_seen_at)}</dd></dl>
 <h2>Runs</h2>${runs.length ? `<table><thead><tr><th>Run</th><th>Status</th><th>Started</th><th></th></tr></thead><tbody>${runRows}</tbody></table>` : `<div class="empty">No runs yet.</div>`}
 <h2>Incidents</h2>${incidents.length ? `<table><thead><tr><th>Operation</th><th>Decision</th><th>Status</th><th>Opened</th></tr></thead><tbody>${incRows}</tbody></table>` : `<div class="empty">Nothing has failed for this agent. That is allowed.</div>`}`,
+    c,
+  );
+}
+
+export function connectorsPage(c: Chrome, rows: any[], note?: string) {
+  const body = rows
+    .map((r) => `<tr><td><b>${esc(r.provider)}</b></td><td>${r.connected ? pill("recovered") : `<span class="pill">not connected</span>`}</td><td class="mono">${esc(r.account ?? "—")}</td><td>${esc(r.usedFor ?? "—")}</td></tr>`)
+    .join("");
+  return shell(
+    "Connectors",
+    `<h1>Connectors</h1>
+<p class="lede">Credentials live in the connector, not in this process. This page reads the gateway itself, so it cannot claim a connector that is not there.</p>
+${note ? `<p class="note">${esc(note)}</p>` : ""}
+${rows.length ? `<table><thead><tr><th>Provider</th><th>State</th><th>Account</th><th>Used for</th></tr></thead><tbody>${body}</tbody></table>` : `<div class="empty">The gateway returned nothing.</div>`}
+<div class="note">SCOUT uses: <b>Pinecone</b> for incident memory, <b>GitHub</b> for tickets, <b>Neon</b> for the system of record, and <b>Slack</b> for alerts when it is connected. Anything else is available but unused, and says so.</div>`,
     c,
   );
 }
