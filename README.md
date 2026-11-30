@@ -42,6 +42,16 @@ Three are live on the deployed build, all free, all reached from inside the Spri
 | **Neon** | Postgres for the system of record | OAuth provisions the project; the runtime connects with `DATABASE_URL`, which does contain the database password — Postgres speaks its own protocol, so the gateway cannot broker it |
 
 OpenRouter is provisioned but unfunded (Fly ships the managed connector with zero prepaid credits), so the assessment reports `unavailable` rather than a guess. TypeSafe requires paid credits. Neither is faked.
+## Running it as a service
+
+`SCOUT_ROLE` decides what a process does: `api` writes incidents and serves the console, `worker` claims and decides them, `all` (the default) does both. Two workers can run side by side because the claim is one atomic statement (`for update skip locked`) and an action id can only execute once.
+
+## Access, retention and numbers
+
+- **People** (`/app/users`): one hashed token per person and three roles. `owner` changes who exists and what is deleted, `member` approves and tests handlers, `viewer` reads. The bootstrap admin token maps to an owner, so an upgrade cannot lock you out; a disabled person's token stops resolving immediately, and an approval records their email.
+- **Retention** (`/app/retention`): trims events, runs and incidents past a window in one transaction, then asks Pinecone to drop the same vectors. A vector failure is reported, not hidden. Every incident also has **Erase**, which removes the row and its vector and leaves an append-only tombstone with counts.
+- **Metrics** (`/v1/metrics`, on the overview): median time to decision, verification coverage, duplicates prevented, approvals and their median wait, grouped sightings — percentiles, not means; incidents, not attempts.
+
 ## Fewer alerts, safer configuration
 
 Ten identical failures inside ten minutes become **one incident with ten sightings**: one decision, one ticket, one notification, and every agent that polls still gets the same verdict. Sightings are kept as rows with status `grouped` so nothing is hidden.
