@@ -183,7 +183,7 @@ function nav(c?: Chrome) {
     <a class="link opt" href="/app/handlers">Handlers</a>
     <a class="link opt" href="/app/connectors">Connectors</a>
     <a class="link opt" href="/app/policies">Policy</a>
-    <a class="link opt" href="/app/keys">Keys</a><a class="link opt" href="/app/retention">Retention</a>
+    <a class="link opt" href="/app/keys">Keys</a><a class="link opt" href="/app/retention">Retention</a><a class="link opt" href="/app/users">People</a>
     <span class="spacer"></span>
     <a class="cta" href="/logout">Sign out</a>
   </div></div>`;
@@ -785,6 +785,35 @@ ${r ? `<h2>Result</h2><div class="card">
   </dl></div>` : ""}
 <h2>Erase one incident</h2>
 <p class="sectionnote">Every incident page has an <b>Erase</b> action: it deletes the incident, its proposals, attempts and assessments, drops its vector, and leaves an append-only audit tombstone with counts — not content.</p>`,
+    c,
+  );
+}
+
+export function usersPage(c: Chrome, users: any[], me: any, freshToken?: string, error?: string) {
+  const rows = users
+    .map(
+      (u) => `<tr><td><b>${esc(u.email)}</b><div class="mono">${esc(u.name ?? "")}</div></td>
+<td><span class="pill ${u.role === "owner" ? "s-recovered" : ""}">${esc(u.role)}</span></td>
+<td class="mono">${when(u.last_seen_at)}</td>
+<td>${u.disabled ? `<span class="pill s-failed">disabled</span>` : u.role === "owner" ? "" : `<form class="inline" method="post" action="/app/users/${esc(u.id)}/disable"><button class="btn ghost small" type="submit">Disable</button></form>`}</td></tr>`,
+    )
+    .join("");
+  return shell(
+    "People",
+    `<section class="hero" style="padding-top:34px"><span class="kicker">Access</span>
+<h1>Who can <span class="serif">approve</span>.</h1>
+<p class="lede">Everyone signs in with their own token, so an approval carries a name. Roles: <b>owner</b> changes who exists and what is deleted, <b>member</b> can approve and test handlers, <b>viewer</b> reads.</p></section>
+${error ? `<p class="note err" style="margin-top:16px">${esc(error)}</p>` : ""}
+${freshToken ? `<div class="card sunken" style="margin-top:18px"><div class="kicker">Token for the new person</div><pre style="background:#fff;margin-top:8px">${esc(freshToken)}</pre><p class="sectionnote" style="margin:10px 0 0">Shown once. They paste it at <span class="mono">/login</span>.</p></div>` : ""}
+<div class="tablewrap" style="margin-top:20px"><table><thead><tr><th>Person</th><th>Role</th><th>Last seen</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+<h2>Add a <span class="serif">person</span></h2>
+<div class="card"><form method="post" action="/app/users" class="row" style="align-items:flex-end">
+  <div style="flex:1;min-width:220px"><label class="f" for="email">Email</label><input id="email" type="text" name="email" placeholder="teammate@example.com" autocapitalize="off" spellcheck="false" required></div>
+  <div><label class="f" for="name">Name</label><input id="name" type="text" name="name" placeholder="optional" style="max-width:180px"></div>
+  <div><label class="f" for="role">Role</label><select id="role" name="role" style="min-width:140px"><option value="member">member</option><option value="viewer">viewer</option><option value="owner">owner</option></select></div>
+  <div><button class="btn" type="submit">Create person</button></div>
+</form></div>
+<p class="sectionnote" style="margin-top:14px">You are signed in as <b>${esc(me.email)}</b> (${esc(me.role)}).</p>`,
     c,
   );
 }

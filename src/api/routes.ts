@@ -16,6 +16,7 @@ import { listGatewayConnectors } from "../adapters/gateway.ts";
 import { simulatePolicy } from "../policy-sim.ts";
 import { planRetention, applyRetention, eraseIncident, DEFAULT_RETENTION_DAYS } from "../retention.ts";
 import { computeMetrics } from "../metrics.ts";
+import { principalForToken, createUser, listUsers, setUserDisabled, roleAtLeast, ROLES, type Principal, type Role } from "./users.ts";
 import { audit } from "../db/audit.ts";
 import { newId } from "../domain/ids.ts";
 import * as ui from "../web/pages.ts";
@@ -33,7 +34,7 @@ export interface AppDeps {
   backoffBaseMs?: number;
 }
 
-type Vars = { projectId: string };
+type Vars = { projectId: string; principal: Principal };
 
 /** Rules arrive from an operator, so validate rather than trust. */
 function validateRules(rules: unknown): string | null {
@@ -154,11 +155,33 @@ export function createApp(deps: AppDeps) {
   };
 
   // ---------- auth ----------
-  const operator = async (c: any, next: any) => {
+  // Two ways to be a person: a per-user token (hashed at rest) or a signed session cookie.
+  // The bootstrap admin token always maps to an owner, so an upgrade never locks anyone out.
+  const BOOTSTRAP: Principal = { id: "bootstrap", email: "operator@bootstrap", role: "owner", name: "Owner" };
+  const sessionValue = (userId: string) => {
+    const exp = Date.now() + 12 * 60 * 60 * 1000;
+    return `${userId}.${exp}.${createHmac("sha256", adminToken).update(`u:${userId}:${exp}`).digest("base64url")}`;
+  };
+  const sessionUser = (value: string | undefined): string | null => {
+    if (!value) return null;
+    const parts = value.split(".");
+    if (parts.length !== 3) return null;
+    const [id, exp, sig] = parts;
+    if (Number(exp) < Date.now()) return null;
+    const expected = createHmac("sha256", adminToken).update(`u:${id}:${exp}`).digest("base64url");
+    return safeEqual(sig, expected) ? id : null;
+  };
+  const principalOf = async (c: any): Promise<Principal | null> => {
     const token = bearer(c.req.header("authorization"));
-    if (token && safeEqual(token, adminToken)) return next();
-    if (verifySession(adminToken, getCookie(c, SESSION_COOKIE))) return next();
-    return c.json({ error: "operator token required" }, 401);
+    if (token) {
+      if (safeEqual(token, adminToken)) return BOOTSTRAP;
+      return principalForToken(db, token);
+    }
+    const id = sessionUser(getCookie(c, SESSION_COOKIE) ?? undefined);
+    if (!id) return null;
+    if (id === "bootstrap") return BOOTSTRAP;
+    const row = await db.one<Principal & { disabled: boolean }>("select id, email, role, name, disabled from users where id = $1", [id]);
+    return row && !row.disabled ? { id: row.id, email: row.email, role: row.role, name: row.name } : null;
   };
   const projectAuth = async (c: any, next: any) => {
     if (c.req.query("key") || c.req.query("api_key")) return c.json({ error: "keys are not accepted in the URL" }, 400);
@@ -168,9 +191,24 @@ export function createApp(deps: AppDeps) {
     c.set("projectId", pid);
     await next();
   };
-  const isOperator = (c: any) => {
-    const token = bearer(c.req.header("authorization"));
-    return (token && safeEqual(token, adminToken)) || verifySession(adminToken, getCookie(c, SESSION_COOKIE));
+  const operator = async (c: any, next: any) => {
+    const p = await principalOf(c);
+    if (!p) return c.json({ error: "operator token required" }, 401);
+    c.set("principal", p);
+    await next();
+  };
+  const requireRole = (min: Role) => async (c: any, next: any) => {
+    const p = await principalOf(c);
+    if (!p) return c.json({ error: "operator token required" }, 401);
+    if (!roleAtLeast(p.role, min)) return c.json({ error: `${min} role required` }, 403);
+    c.set("principal", p);
+    await next();
+  };
+  const isOperator = async (c: any) => (await principalOf(c)) !== null;
+  const actor = async (c: any) => (await principalOf(c))?.email ?? "operator";
+  const pageRole = async (c: any, min: Role) => {
+    const p = await principalOf(c);
+    return p && roleAtLeast(p.role, min) ? p : null;
   };
 
   app.get("/healthz", (c) => c.json({ ok: true, policy_version: POLICY_VERSION, engine: db.engine() }));
@@ -260,7 +298,7 @@ export function createApp(deps: AppDeps) {
     if (!d) return c.json({ error: "not found" }, 404);
     return c.req.query("format") === "md" ? c.text(passportMarkdown(d)) : c.json(passportJson(d));
   });
-  api.post("/incidents/:id/approve", async (c) => {
+  api.post("/incidents/:id/approve", requireRole("member"), async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as any;
     if (!["approve", "reject", "keep_paused"].includes(b.decision)) return c.json({ error: "decision must be approve|reject|keep_paused" }, 400);
     if (typeof b.payload_hash !== "string" || typeof b.proposal_id !== "string") return c.json({ error: "proposal_id and payload_hash required" }, 400);
@@ -268,7 +306,7 @@ export function createApp(deps: AppDeps) {
       incidentId: c.req.param("id"),
       proposalId: b.proposal_id,
       payloadHash: b.payload_hash,
-      approver: String(b.approver ?? "operator").slice(0, 60),
+      approver: String((await actor(c)) ?? b.approver ?? "operator").slice(0, 60),
       decision: b.decision,
       reason: typeof b.reason === "string" ? b.reason.slice(0, 500) : undefined,
     });
@@ -276,7 +314,7 @@ export function createApp(deps: AppDeps) {
   });
   api.get("/handlers", (c) => c.json(registry.list()));
   api.get("/handlers/config", async (c) => c.json(await db.query("select * from handler_configs where project_id = $1 order by created_at desc", [projectId])));
-  api.post("/handlers/config", async (c) => {
+  api.post("/handlers/config", requireRole("owner"), async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as Record<string, string>;
     const r = await addHandlerRow(b);
     if (r.error) return c.json({ error: r.error }, 400);
@@ -288,22 +326,40 @@ export function createApp(deps: AppDeps) {
     const t = await testHandlerVerification(db, row, "operator");
     return t.error ? c.json({ error: t.error }, 400) : c.json(t.result);
   });
-  api.delete("/handlers/config/:id", async (c) => {
+  api.delete("/handlers/config/:id", requireRole("owner"), async (c) => {
     const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
     if (!row) return c.json({ error: "not found" }, 404);
     await db.query("delete from handler_configs where id = $1", [row.id]);
     if (registry.forOperation(row.operation)?.contract.id === `cfg:${row.id}`) registry.remove(row.operation);
     return c.json({ ok: true });
   });
+  api.get("/users", async (c) => c.json(await listUsers(db, (await db.one<{ workspace_id: string }>("select workspace_id from projects where id = $1", [projectId]))!.workspace_id)));
+  api.post("/users", requireRole("owner"), async (c) => {
+    const b = (await c.req.json().catch(() => ({}))) as { email?: string; role?: string; name?: string };
+    const email = String(b.email ?? "").trim().toLowerCase();
+    const role = String(b.role ?? "member") as Role;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return c.json({ error: "a valid email is required" }, 400);
+    if (!ROLES.includes(role)) return c.json({ error: "role must be owner, member or viewer" }, 400);
+    const ws = await db.one<{ workspace_id: string }>("select workspace_id from projects where id = $1", [projectId]);
+    const { user, token } = await createUser(db, { workspaceId: ws!.workspace_id, email, role, name: b.name });
+    await audit(db, projectId, await actor(c), "user.created", user.id, { email, role });
+    return c.json({ user, token, note: "shown once" }, 201);
+  });
+  api.delete("/users/:id", requireRole("owner"), async (c) => {
+    const ws = await db.one<{ workspace_id: string }>("select workspace_id from projects where id = $1", [projectId]);
+    await setUserDisabled(db, ws!.workspace_id, c.req.param("id"), true);
+    await audit(db, projectId, await actor(c), "user.disabled", c.req.param("id"), {});
+    return c.json({ ok: true });
+  });
   api.get("/metrics", async (c) => c.json(await computeMetrics(db, projectId, Number(c.req.query("days") ?? 7))));
   api.get("/retention", async (c) => c.json(await planRetention(db, projectId, Number(c.req.query("days") ?? DEFAULT_RETENTION_DAYS))));
-  api.post("/retention", async (c) => {
+  api.post("/retention", requireRole("owner"), async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { days?: number; dry_run?: boolean };
     const days = Number(b.days ?? DEFAULT_RETENTION_DAYS);
     if (!Number.isFinite(days) || days < 1 || days > 3650) return c.json({ error: "days must be between 1 and 3650" }, 400);
     return c.json(await applyRetention(db, adapters.memory, { projectId, days, dryRun: b.dry_run !== false, actor: "operator" }));
   });
-  api.delete("/incidents/:id", async (c) => {
+  api.delete("/incidents/:id", requireRole("owner"), async (c) => {
     const r = await eraseIncident(db, adapters.memory, { projectId, incidentId: c.req.param("id"), actor: "operator" });
     return r.ok ? c.json({ ok: true, memory: r.memory }) : c.json({ error: r.error }, 404);
   });
@@ -316,12 +372,12 @@ export function createApp(deps: AppDeps) {
   api.get("/policies", (c) => c.json({ version: POLICY_VERSION, rules: DEFAULT_RULES, approval_ttl_ms: APPROVAL_TTL_MS }));
   api.get("/integrations", (c) => c.json(integrations()));
   api.get("/keys", async (c) => c.json(await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id = $1 order by created_at desc", [projectId])));
-  api.post("/keys", async (c) => {
+  api.post("/keys", requireRole("owner"), async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as any;
     const key = await issueProjectKey(db, projectId, String(b.label ?? "api").slice(0, 60));
     return c.json({ key, note: "shown once" }, 201);
   });
-  api.delete("/keys/:id", async (c) => {
+  api.delete("/keys/:id", requireRole("owner"), async (c) => {
     await db.query("update project_keys set revoked_at = now() where id = $1 and project_id = $2 and revoked_at is null", [c.req.param("id"), projectId]);
     return c.json({ ok: true });
   });
@@ -405,8 +461,9 @@ export function createApp(deps: AppDeps) {
   app.post("/login", async (c) => {
     const form = await c.req.parseBody();
     const token = String(form.token ?? "");
-    if (!safeEqual(token, adminToken)) return c.html(ui.loginPage("That token was not accepted."), 401);
-    setCookie(c, SESSION_COOKIE, issueSession(adminToken), { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.url.startsWith("https") });
+    const userId = safeEqual(token, adminToken) ? "bootstrap" : (await principalForToken(db, token))?.id;
+    if (!userId) return c.html(ui.loginPage("That token was not accepted."), 401);
+    setCookie(c, SESSION_COOKIE, sessionValue(userId), { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.url.startsWith("https") });
     return c.redirect("/app");
   });
   app.get("/logout", (c) => {
@@ -415,7 +472,7 @@ export function createApp(deps: AppDeps) {
   });
 
   const page = async (c: any, render: () => Promise<string>) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     return c.html(await render());
   };
 
@@ -499,7 +556,7 @@ export function createApp(deps: AppDeps) {
   );
 
   app.post("/app/handlers", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     const form = await c.req.parseBody();
     const r = await addHandlerRow(Object.fromEntries(Object.entries(form).map(([k, v]) => [k, String(v)])));
     const configured = await db.query("select * from handler_configs where project_id = $1 order by created_at desc", [projectId]);
@@ -509,7 +566,7 @@ export function createApp(deps: AppDeps) {
   });
 
   app.post("/app/handlers/:id/test", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
     if (!row) return c.redirect("/app/handlers");
     const t = await testHandlerVerification(db, row, "operator");
@@ -519,7 +576,7 @@ export function createApp(deps: AppDeps) {
   });
 
   app.post("/app/handlers/:id/delete", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
     if (row) {
       await db.query("delete from handler_configs where id = $1", [row.id]);
@@ -545,6 +602,38 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
+  app.get("/app/users", async (c) => {
+    const me = await pageRole(c, "owner");
+    if (!me) return c.redirect("/app");
+    return c.html(await (async () => {
+      const ws = await db.one<{ workspace_id: string }>("select workspace_id from projects where id = $1", [projectId]);
+      return ui.usersPage(await chrome(), await listUsers(db, ws!.workspace_id), me, String(c.req.query("fresh") ?? "") || undefined, String(c.req.query("error") ?? "") || undefined);
+    })());
+  });
+
+  app.post("/app/users", async (c) => {
+    const me = await pageRole(c, "owner");
+    if (!me) return c.redirect("/app");
+    const form = await c.req.parseBody();
+    const email = String(form.email ?? "").trim().toLowerCase();
+    const role = String(form.role ?? "member") as Role;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return c.redirect("/app/users?error=that%20email%20does%20not%20look%20valid");
+    if (!ROLES.includes(role)) return c.redirect("/app/users?error=unknown%20role");
+    const ws = await db.one<{ workspace_id: string }>("select workspace_id from projects where id = $1", [projectId]);
+    const { token, user } = await createUser(db, { workspaceId: ws!.workspace_id, email, role, name: String(form.name ?? "") || undefined });
+    await audit(db, projectId, me.email, "user.created", user.id, { email, role });
+    return c.redirect(`/app/users?fresh=${encodeURIComponent(token)}`);
+  });
+
+  app.post("/app/users/:id/disable", async (c) => {
+    const me = await pageRole(c, "owner");
+    if (!me) return c.redirect("/app");
+    const ws = await db.one<{ workspace_id: string }>("select workspace_id from projects where id = $1", [projectId]);
+    await setUserDisabled(db, ws!.workspace_id, c.req.param("id"), true);
+    await audit(db, projectId, me.email, "user.disabled", c.req.param("id"), {});
+    return c.redirect("/app/users");
+  });
+
   app.get("/app/retention", (c) =>
     page(c, async () => {
       const days = Number(c.req.query("days") ?? DEFAULT_RETENTION_DAYS);
@@ -554,7 +643,7 @@ export function createApp(deps: AppDeps) {
   );
 
   app.post("/app/retention", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     const form = await c.req.parseBody();
     const days = Number(form.days ?? DEFAULT_RETENTION_DAYS);
     const mode = String(form.mode ?? "dry");
@@ -565,7 +654,7 @@ export function createApp(deps: AppDeps) {
   });
 
   app.post("/app/incidents/:id/erase", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     const r = await eraseIncident(db, adapters.memory, { projectId, incidentId: c.req.param("id"), actor: "operator" });
     return c.redirect(r.ok ? "/app/incidents" : `/app/incidents/${c.req.param("id")}`);
   });
@@ -592,7 +681,7 @@ export function createApp(deps: AppDeps) {
   );
 
   app.post("/app/incidents/:id/approve", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     const form = await c.req.parseBody();
     const decision = String(form.decision ?? "") as "approve" | "reject" | "keep_paused";
     if (["approve", "reject", "keep_paused"].includes(decision)) {
@@ -621,7 +710,7 @@ export function createApp(deps: AppDeps) {
   );
 
   app.post("/app/policies/simulate", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     const form = await c.req.parseBody();
     const draft = String(form.rules ?? "");
     let parsed: Record<string, unknown>;
@@ -641,7 +730,7 @@ export function createApp(deps: AppDeps) {
   );
 
   app.post("/app/keys", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     const form = await c.req.parseBody();
     const key = await issueProjectKey(db, projectId, String(form.label ?? "console").slice(0, 60));
     const keys = await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id=$1 order by created_at desc", [projectId]);
@@ -649,7 +738,7 @@ export function createApp(deps: AppDeps) {
   });
 
   app.post("/app/keys/:id/revoke", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     await db.query("update project_keys set revoked_at = now() where id=$1 and project_id=$2", [c.req.param("id"), projectId]);
     return c.redirect("/app/keys");
   });
@@ -663,7 +752,7 @@ export function createApp(deps: AppDeps) {
   );
   // A real file download, so an Evidence Passport does not need a third-party account.
   app.get("/app/evidence/:id/download", async (c) => {
-    if (!isOperator(c)) return c.redirect("/login");
+    if (!(await isOperator(c))) return c.redirect("/login");
     const id = (c.req.param("id") ?? "").replace(/\.md$/, "");
     const d = await incidentDetail(db, projectId, id);
     if (!d) return c.text("not found", 404);

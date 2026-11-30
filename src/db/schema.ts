@@ -9,6 +9,21 @@ create table if not exists workspaces (
   created_at   timestamptz not null default now()
 );
 
+-- Operators. A token identifies a person, so an approval has a name on it rather than
+-- "operator". Roles are deliberately small: owner can change who exists and what is deleted.
+create table if not exists users (
+  id           text primary key,
+  workspace_id text not null references workspaces(id) on delete cascade,
+  email        text not null unique,
+  name         text,
+  role         text not null default 'member',
+  token_hash   text unique,
+  created_at   timestamptz not null default now(),
+  last_seen_at timestamptz,
+  disabled     boolean not null default false
+);
+create index if not exists users_workspace on users(workspace_id);
+
 create table if not exists projects (
   id           text primary key,
   workspace_id text not null references workspaces(id) on delete cascade,

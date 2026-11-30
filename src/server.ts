@@ -7,6 +7,7 @@ import { configuredHandlers } from "./handlers/config.ts";
 import { createApp } from "./api/routes.ts";
 import { newId } from "./domain/ids.ts";
 import { issueProjectKey } from "./api/auth.ts";
+import { ensureOwner } from "./api/users.ts";
 import { POLICY_VERSION } from "./policy.ts";
 import { runWorker } from "./worker.ts";
 
@@ -54,6 +55,10 @@ if (!project) {
   }
   project = { id: projectId, workspace_id: workspaceId };
 }
+
+// The bootstrap admin token belongs to an owner row, so approvals have a person on them and
+// more users can be added without a migration.
+await ensureOwner(db, project.workspace_id, process.env.SCOUT_OWNER_EMAIL ?? "operator@localhost", need("SCOUT_ADMIN_TOKEN"));
 
 const adapters = adaptersFromEnv();
 const registry = defaultRegistry({ sprite: adapters.sprite });
