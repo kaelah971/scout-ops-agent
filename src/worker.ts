@@ -45,6 +45,7 @@ export function createWake() {
 
 export async function runWorker(opts: WorkerOptions): Promise<{ processed: number }> {
   const pollMs = opts.pollMs ?? 400;
+  const log = opts.onLog ?? ((line: Record<string, unknown>) => console.log(JSON.stringify(line)));
   const wake = createWake();
   let notified = 0;
   const unlisten = opts.db.listen ? await opts.db.listen(INCIDENT_CHANNEL, () => {
@@ -52,7 +53,6 @@ export async function runWorker(opts: WorkerOptions): Promise<{ processed: numbe
     wake.ping();
   }) : null;
   log({ msg: "worker.listening", channel: INCIDENT_CHANNEL, listening: !!unlisten });
-  const log = opts.onLog ?? ((line) => console.log(JSON.stringify(line)));
   let processed = 0;
   let running = true;
 
