@@ -15,6 +15,7 @@ import { handlerFromConfig, safeEndpoint, type HandlerConfigRow } from "../handl
 import { listGatewayConnectors } from "../adapters/gateway.ts";
 import { simulatePolicy } from "../policy-sim.ts";
 import { planRetention, applyRetention, eraseIncident, DEFAULT_RETENTION_DAYS } from "../retention.ts";
+import { computeMetrics } from "../metrics.ts";
 import { audit } from "../db/audit.ts";
 import { newId } from "../domain/ids.ts";
 import * as ui from "../web/pages.ts";
@@ -278,6 +279,7 @@ export function createApp(deps: AppDeps) {
     if (registry.forOperation(row.operation)?.contract.id === `cfg:${row.id}`) registry.remove(row.operation);
     return c.json({ ok: true });
   });
+  api.get("/metrics", async (c) => c.json(await computeMetrics(db, projectId, Number(c.req.query("days") ?? 7))));
   api.get("/retention", async (c) => c.json(await planRetention(db, projectId, Number(c.req.query("days") ?? DEFAULT_RETENTION_DAYS))));
   api.post("/retention", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { days?: number; dry_run?: boolean };
@@ -423,7 +425,9 @@ export function createApp(deps: AppDeps) {
          where i.project_id = $1 order by i.created_at desc limit 8`,
         [projectId],
       );
+      const metrics = await computeMetrics(db, projectId, 7);
       return ui.overviewPage(await chrome(), {
+        metrics,
         counts: {
           agents: await count("select count(*) n from agents where project_id = $1"),
           runs: await count("select count(*) n from runs where project_id = $1"),

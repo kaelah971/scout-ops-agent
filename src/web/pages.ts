@@ -205,6 +205,14 @@ ${chips}
 <div class="wrap">${body}</div></body></html>`;
 }
 
+const fmt = (ms: number | null) => {
+  if (ms === null || ms === undefined) return "—";
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m`;
+  return `${(ms / 3_600_000).toFixed(1)}h`;
+};
+
 const when = (t: unknown) => (t ? new Date(String(t)).toISOString().slice(5, 16).replace("T", " ") : "—");
 const pill = (s: string) => `<span class="pill s-${esc(s)}">${esc(String(s).replace(/_/g, " "))}</span>`;
 
@@ -275,7 +283,7 @@ export function loginPage(msg?: string) {
   );
 }
 
-export function overviewPage(c: Chrome, d: { counts: Record<string, number>; incidents: any[] }) {
+export function overviewPage(c: Chrome, d: { counts: Record<string, number>; incidents: any[]; metrics?: any }) {
   const strips = d.incidents
     .map(
       (i) => `<a class="strip" href="/app/incidents/${esc(i.id)}">
@@ -295,6 +303,15 @@ export function overviewPage(c: Chrome, d: { counts: Record<string, number>; inc
   <div class="stat"><b>${d.counts.active ?? 0}</b><span>active</span></div>
   <div class="stat"><b>${d.counts.waiting ?? 0}</b><span>awaiting you</span></div>
 </div>
+${d.metrics ? `<h2>Last 7 <span class="serif">days</span></h2>
+<div class="grid g4" style="margin-top:14px">
+  <div class="stat"><b>${fmt(d.metrics.median_time_to_decision_ms)}</b><span>median time to decision</span></div>
+  <div class="stat"><b>${d.metrics.verification_coverage === null ? "—" : d.metrics.verification_coverage + "%"}</b><span>verification coverage</span></div>
+  <div class="stat"><b>${d.metrics.duplicates_prevented}</b><span>duplicates prevented</span></div>
+  <div class="stat"><b>${d.metrics.blocked}</b><span>blocked</span></div>
+  <div class="stat"><b>${d.metrics.approvals.requested}</b><span>approvals · ${fmt(d.metrics.approvals.median_wait_ms)} wait</span></div>
+  <div class="stat"><b>${d.metrics.sightings}</b><span>grouped sightings</span></div>
+</div>` : ""}
 <h2>Recent <span class="serif">incidents</span></h2>
 ${strips ? `<div class="strips">${strips}</div>` : `<div class="empty">No incidents yet. Send an event with the SDK, or open <a href="/start">the sandbox</a> to watch one happen.</div>`}`,
     c,
