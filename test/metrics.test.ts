@@ -8,29 +8,32 @@ let db: DB;
 let projectId: string;
 
 async function seedIncident(opts: { status: string; outcome: string; decisionDelayMs: number; executed?: boolean; verified?: boolean; approval?: { decision: string; waitMs: number } }) {
+  // One fixed base timestamp for every row in this incident: without it, two `now()` calls
+  // a few milliseconds apart make an exact duration assertion impossible.
+  const base = new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString();
   const agent = await db.one<{ id: string }>("insert into agents (id, project_id, name) values ($1,$2,$3) returning id", [newId("agt"), projectId, newId("n")]);
   const run = await db.one<{ id: string }>(
-    "insert into runs (id, project_id, agent_id, external_run_id, started_at) values ($1,$2,$3,$4, now()) returning id",
-    [newId("run"), projectId, agent!.id, newId("r")],
+    "insert into runs (id, project_id, agent_id, external_run_id, started_at) values ($1,$2,$3,$4,$5) returning id",
+    [newId("run"), projectId, agent!.id, newId("r"), base],
   );
   const inc = newId("inc");
   await db.query(
-    "insert into incidents (id, project_id, run_id, status, error_signature, created_at) values ($1,$2,$3,$4,'sig:x:1', now())",
-    [inc, projectId, run!.id, opts.status],
+    "insert into incidents (id, project_id, run_id, status, error_signature, created_at) values ($1,$2,$3,$4,'sig:x:1',$5)",
+    [inc, projectId, run!.id, opts.status, base],
   );
   const prop = newId("prop");
   await db.query(
     `insert into proposals (id, incident_id, outcome, risk, payload, payload_hash, policy_version, created_at)
-     values ($1,$2,$3,'low','{}'::jsonb,'h','v', now() + ($4 || ' milliseconds')::interval)`,
-    [prop, inc, opts.outcome, String(opts.decisionDelayMs)],
+     values ($1,$2,$3,'low','{}'::jsonb,'h','v',$5::timestamptz + ($4 || ' milliseconds')::interval)`,
+    [prop, inc, opts.outcome, String(opts.decisionDelayMs), base],
   );
   if (opts.executed) await db.query("insert into attempts (id, proposal_id, action_id, kind, result) values ($1,$2,'a1','execute','success')", [newId("att"), prop]);
   if (opts.verified) await db.query("insert into attempts (id, proposal_id, action_id, kind, result) values ($1,$2,'a2','verify','completed')", [newId("att"), prop]);
   if (opts.approval) {
     await db.query(
       `insert into approvals (id, proposal_id, approver, decision, payload_hash, created_at)
-       values ($1,$2,'op',$3,'h', now() + ($4 || ' milliseconds')::interval)`,
-      [newId("apv"), prop, opts.approval.decision, String(opts.approval.waitMs)],
+       values ($1,$2,'op',$3,'h',$5::timestamptz + ($4 || ' milliseconds')::interval)`,
+      [newId("apv"), prop, opts.approval.decision, String(opts.decisionDelayMs + opts.approval.waitMs), base],
     );
   }
 }
@@ -53,7 +56,7 @@ test("metrics: median time to decision, not mean", async () => {
   await seedIncident({ status: "blocked", outcome: "BLOCK", decisionDelayMs: 9000 });
   const m = await computeMetrics(db, projectId, 7);
   assert.equal(m.incidents, 3);
-  assert.ok(Math.abs((m.median_time_to_decision_ms ?? 0) - 300) <= 15, `median was ${m.median_time_to_decision_ms}`);
+  assert.equal(m.median_time_to_decision_ms, 300);
 });
 
 test("metrics: verification coverage counts incidents, not attempts", async () => {
@@ -72,7 +75,7 @@ test("metrics: approvals and their median wait", async () => {
   assert.equal(m.approvals.requested, 2);
   assert.equal(m.approvals.approved, 1);
   assert.equal(m.approvals.rejected, 1);
-  assert.ok(Math.abs((m.approvals.median_wait_ms ?? 0) - 1800) <= 15, `wait was ${m.approvals.median_wait_ms}`);
+  assert.equal(m.approvals.median_wait_ms, 1800);
 });
 
 test("metrics: duplicates prevented and grouped sightings are reported separately", async () => {

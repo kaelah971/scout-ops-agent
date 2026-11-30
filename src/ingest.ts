@@ -101,6 +101,9 @@ export async function ingest(db: DB, projectId: string, raw: unknown): Promise<I
         return { ok: true as const, duplicate: false, event_id: e.event_id, incident_id: head.id, grouped_into: head.id, occurrences };
       }
 
+      // Wake a worker instead of making it poll. The notification is part of the same
+      // transaction, so it cannot fire for an incident that was rolled back.
+      await tx.query("select pg_notify('scout_incidents', $1)", [incidentId]);
       await audit(tx, projectId, "scout", "incident.created", incidentId, { event_id: e.event_id, signature: sig });
     }
     return { ok: true as const, duplicate: false, event_id: e.event_id, incident_id: incidentId, occurrences };

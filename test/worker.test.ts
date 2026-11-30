@@ -88,3 +88,20 @@ test("worker: a processed incident is not claimed again", async () => {
   await runWorker({ db, deps: { db, registry, adapters: adapters() }, projectId, once: true, onLog: () => {} });
   assert.equal(await claimNextIncident(db, projectId), null);
 });
+
+test("worker: a notification wakes it instead of waiting for the poll", async () => {
+  const { createWake } = await import("../src/worker.ts");
+  const wake = createWake();
+  const started = Date.now();
+  setTimeout(() => wake.ping(), 40);
+  const how = await wake.wait(30_000);
+  assert.equal(how, "notified");
+  assert.ok(Date.now() - started < 2000, "woke on the ping, not the timeout");
+});
+
+test("worker: a missed notification still times out and polls again", async () => {
+  const { createWake } = await import("../src/worker.ts");
+  const wake = createWake();
+  const how = await wake.wait(60);
+  assert.equal(how, "timeout");
+});

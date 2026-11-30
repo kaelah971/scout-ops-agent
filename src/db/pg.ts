@@ -17,6 +17,9 @@ export interface DB {
   tx<T>(fn: (db: DB) => Promise<T>): Promise<T>;
   engine(): string;
   close(): Promise<void>;
+  /** Wake listeners when work arrives. Optional: an embedded engine cannot LISTEN. */
+  notify?(channel: string, payload: string): Promise<void>;
+  listen?(channel: string, onNotify: (payload: string) => void): Promise<() => Promise<void>>;
 }
 
 function wrap(runner: {
@@ -49,6 +52,10 @@ function wrap(runner: {
       }
     },
     engine: () => "pglite",
+    async notify(channel, payload) {
+      await db.query("select pg_notify($1,$2)", [channel, payload]);
+    },
+    // No LISTEN in an embedded engine: callers fall back to polling.
     async close() {},
   };
   return db;
@@ -103,6 +110,23 @@ export async function openDb(opts: { dir?: string; url?: string } = {}): Promise
         }
       },
       engine: () => "postgres",
+      async notify(channel, payload) {
+        await pool.query("select pg_notify($1,$2)", [channel, payload]);
+      },
+      async listen(channel, onNotify) {
+        const client = await pool.connect();
+        client.on("notification", (msg: { channel?: string; payload?: string }) => {
+          if (msg.channel === channel) onNotify(msg.payload ?? "");
+        });
+        await client.query(`listen ${channel}`);
+        return async () => {
+          try {
+            await client.query(`unlisten ${channel}`);
+          } finally {
+            client.release();
+          }
+        };
+      },
       close: async () => void (await pool.end()),
     };
     await migrate(db);

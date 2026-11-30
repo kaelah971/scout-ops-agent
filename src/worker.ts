@@ -14,8 +14,39 @@ export interface WorkerOptions {
   onLog?: (line: Record<string, unknown>) => void;
 }
 
+export const INCIDENT_CHANNEL = "scout_incidents";
+
+/** A wake-up that can be signalled from a database notification. */
+export function createWake() {
+  let resolve: (() => void) | null = null;
+  let pending = false;
+  return {
+    ping() {
+      pending = true;
+      resolve?.();
+      resolve = null;
+    },
+    async wait(ms: number) {
+      if (pending) {
+        pending = false;
+        return "notified" as const;
+      }
+      const timer = new Promise<"timeout">((r) => setTimeout(() => r("timeout"), ms));
+      const hit = new Promise<"notified">((r) => {
+        resolve = () => r("notified");
+      });
+      const which = await Promise.race([timer, hit]);
+      resolve = null;
+      pending = false;
+      return which;
+    },
+  };
+}
+
 export async function runWorker(opts: WorkerOptions): Promise<{ processed: number }> {
   const pollMs = opts.pollMs ?? 400;
+  const wake = createWake();
+  const unlisten = opts.db.listen ? await opts.db.listen(INCIDENT_CHANNEL, () => wake.ping()) : null;
   const log = opts.onLog ?? ((line) => console.log(JSON.stringify(line)));
   let processed = 0;
   let running = true;
@@ -30,7 +61,9 @@ export async function runWorker(opts: WorkerOptions): Promise<{ processed: numbe
     const id = await claimNextIncident(opts.db, opts.projectId);
     if (!id) {
       if (opts.once) break;
-      await new Promise((r) => setTimeout(r, pollMs));
+      // A notification wakes us immediately; the timer is only a safety net for a missed
+      // one (a worker that started after the notify, or a lost connection).
+      await wake.wait(Math.max(pollMs, 5000));
       continue;
     }
     const started = Date.now();
@@ -45,5 +78,6 @@ export async function runWorker(opts: WorkerOptions): Promise<{ processed: numbe
     }
     if (opts.once) break;
   }
+  if (unlisten) await unlisten();
   return { processed };
 }
