@@ -132,6 +132,14 @@ sprite api /v1/oauth/connections/provision -- -X POST -H "content-type: applicat
 
 No key, no OpenRouter account: usage bills to the Sprites plan. On a fresh org it arrives with **zero prepaid credits**, in which case every call answers `403 credits_exhausted`. SCOUT then reports the assessment as `unavailable` rather than inventing one.
 
+## 7b. Point it at a real Postgres server
+
+```bash
+DATABASE_URL=postgres://... node scripts/verify-postgres.ts
+```
+
+It runs the migrations, writes and reads a full incident chain, checks the append-only audit trigger, then removes its rows. If that prints `{"msg":"ok"}`, set the same `DATABASE_URL` on the service and drop `SCOUT_DATA_DIR`.
+
 ## 8. Confirm
 
 ```bash

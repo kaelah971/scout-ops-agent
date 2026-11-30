@@ -55,10 +55,10 @@ SCOUT_URL=http://localhost:8080 SCOUT_PROJECT_KEY=sk_dev_key node examples/live-
 ## Tests
 
 ```bash
-npm test && npm run typecheck     # 37 tests
+npm test && npm run typecheck     # 103 tests
 ```
 
-The suite covers replay/dedupe, out-of-order events, redaction, every policy branch, verify-first duplicate prevention, approval binding and single use, tenant isolation, audit immutability, handler allowlisting, and the agent-facing outcome endpoint. Handlers are stubbed at the registry boundary so the policy is under test rather than the network; `test/handlers.test.ts` exercises the real `http.read` handler against a stubbed `fetch`.
+The suite has three layers: a 42-case policy matrix (`test/policy-matrix.test.ts`) whose expectations are restated from the rules instead of imported from the engine; adversarial cases (`test/adversarial.test.ts`) for tampered payloads, expired approvals, handler substitution, action replay, URLs injected through error text and oversized events; and the end-to-end lifecycle (replay/dedupe, out-of-order steps, redaction, verify-first, approval binding, tenancy, audit immutability, the public sandbox, the outcome endpoint). Handlers are stubbed at the registry boundary so the policy is under test rather than the network; `test/handlers.test.ts` exercises the real `http.read` handler against a stubbed `fetch`.
 
 ## Layout
 

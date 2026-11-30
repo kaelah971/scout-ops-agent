@@ -4,11 +4,12 @@ Status values: planned → implemented → demonstrated → verified. Nothing is
 
 | Capability | Status | Proof | Limit |
 |---|---|---|---|
+| Postgres server (`DATABASE_URL`) | implemented | `pg` driver behind the same interface; `scripts/verify-postgres.ts` runs the real migrations, a full incident round-trip and the audit trigger against any Postgres URL, then cleans up | No server has been pointed at it yet: the Neon connector tap has not landed, so this path is unverified |
 | Postgres system of record | verified | PGlite (Postgres 19) with the PRD's schema; `DATABASE_URL` swaps in a server without query changes; boot log reports `engine` | Single writer; no replication |
 | Tenant isolation | verified | `test/e2e.test.ts` — another project's key gets 404 on an incident and its outcome | Shared operator token; no per-user roles yet |
 | Versioned event ingestion | verified | 16 KiB cap, zod schema, `schema_version` rejection, replay ×20 stores one row | Instrumented agents only |
 | Flight Recorder | verified | runs/steps with out-of-order handling; a late `step_started` cannot overwrite a terminal status | Sequence is the agent's claim |
-| Deterministic policy | verified | `test/policy.test.ts` + e2e: AUTO_RETRY, VERIFY_FIRST, REQUIRE_APPROVAL, BLOCK; unknown operation fails closed | Rules are v1 and hand-written |
+| Deterministic policy | verified | 42-case matrix in `test/policy-matrix.test.ts` (every error class x side effect, checked against an independently written oracle), plus `test/policy.test.ts` and e2e | Rules are v1 and hand-written |
 | Real-network recovery | verified | deployed run: `http.read` against `https://httpbin.org/status/503` → three real GETs, three real 503s, then escalation; `https://httpbin.org/status/403` → BLOCK with zero attempts | Allowlisted hosts only (`api.github.com`, `httpbin.org`) |
 | Handler allowlist | verified | `test/handlers.test.ts`: non-https, non-allowlisted, lookalike host, `file://` all refused without a request leaving | Two handlers registered |
 | Verify-first, no duplicate | verified | payment timeout: verification finds the effect, `resolved_no_retry`, zero executions | Needs a verification contract |
