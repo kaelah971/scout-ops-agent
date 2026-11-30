@@ -37,6 +37,7 @@ Three are live on the deployed build, all free, all reached from inside the Spri
 |---|---|---|
 | **Pinecone** | incident memory: recall similar failures, write the outcome back | brokered by the gateway (custom-API connector), no key in the Sprite |
 | **GitHub** | files one issue per incident that needs a human, with the decision and a passport link | brokered by the gateway (OAuth) |
+| **Slack** | one alert when a decision needs a human — implemented, not connected (no workspace) | would be gateway-brokered |
 | **Neon** | Postgres for the system of record | OAuth provisions the project; the runtime connects with `DATABASE_URL`, which does contain the database password — Postgres speaks its own protocol, so the gateway cannot broker it |
 
 OpenRouter is provisioned but unfunded (Fly ships the managed connector with zero prepaid credits), so the assessment reports `unavailable` rather than a guess. TypeSafe requires paid credits. Neither is faked.
