@@ -58,7 +58,11 @@ Ten identical failures inside ten minutes become **one incident with ten sightin
 
 On `/app/handlers`, **Test verify** calls a declared verification URL with a synthetic idempotency key and reports the real response. It never calls the execute URL — recovery requests are previewed, not fired.
 
-## Change a rule without guessing
+## Change a rule without guessing, and without losing the old one
+
+Rules are versioned per project. Publishing writes a new version with a diff, attributes it to a person, and invalidates any approval granted under the old rules — an approval is bound to the version that produced the proposal, so a rule change cannot be smuggled past a pending decision. Restoring copies an old rule set forward as a new version, so history stays linear and nothing is rewritten. The retry budget itself comes from the active version, not from a constant.
+
+
 
 The policy is a pure function, so a proposed rule set can be replayed against every incident on record: `POST /v1/policy/simulate {"rules":{…}}`, or the form on `/app/policies`. It reports how many decisions would change, in which direction, and why — and skips incidents whose handler no longer exists rather than assuming a contract.
 

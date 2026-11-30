@@ -97,7 +97,7 @@ There is no `journalctl`; the log file is how you see output.
 The API and the worker are two services on the same Sprite and the same database:
 
 ```bash
-sprite exec -s scout -- sprite-env services create scout-worker   --cmd node --args "src/server.ts" --dir /home/sprite/scout   --env "SCOUT_ROLE=worker,SCOUT_ADMIN_TOKEN=...,DATABASE_URL=...,SPRITE_TOKEN=...,PINECONE_CONNECTOR_URL=...,GITHUB_CONNECTOR_URL=...,GITHUB_REPO=...,BOX_CONNECTOR_URL=..."
+sprite exec -s scout -- sprite-env services create scout-worker   --cmd node --args "src/server.ts" --dir /home/sprite/scout   --env "SCOUT_ROLE=worker,SCOUT_WORKER_CONCURRENCY=3,SCOUT_JOB_TIMEOUT_MS=60000,SCOUT_ADMIN_TOKEN=...,DATABASE_URL=...,SPRITE_TOKEN=...,PINECONE_CONNECTOR_URL=...,GITHUB_CONNECTOR_URL=...,GITHUB_REPO=...,BOX_CONNECTOR_URL=..."
 ```
 
 Then recreate the API service with `SCOUT_ROLE=api`. If the worker is down, incidents stay `open` and the API keeps accepting events; nothing is lost and nothing is decided twice.
