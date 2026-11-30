@@ -85,9 +85,15 @@ export async function runWorker(opts: WorkerOptions): Promise<{ processed: numbe
       }
       const started = Date.now();
       const tracker = { job: Promise.resolve() as Promise<void> };
+      const timeoutMs = Number(process.env.SCOUT_JOB_TIMEOUT_MS ?? 120_000);
       tracker.job = (async () => {
         try {
-          await processIncident(opts.deps, id, { claimed: true });
+          // A hung provider call must not hold a lane forever: the incident stays claimed and
+          // visible as `assessing`, and the log says which one.
+          await Promise.race([
+            processIncident(opts.deps, id, { claimed: true }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error(`job exceeded ${timeoutMs}ms`)), timeoutMs)),
+          ]);
           processed++;
           log({ msg: "worker.processed", incident: id, ms: Date.now() - started });
         } catch (err) {

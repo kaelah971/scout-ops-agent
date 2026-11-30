@@ -74,7 +74,10 @@ export async function openDb(opts: { dir?: string; url?: string } = {}): Promise
       }
     })();
     if (!pg) throw new Error("DATABASE_URL is set but the 'pg' package is not installed");
-    const pool = new pg.Pool({ connectionString: opts.url, max: 5 });
+    // The worker runs several lanes at once and each lane opens a transaction while it runs
+    // other queries; a small pool deadlocks under that pattern (a lane holds a client while
+    // waiting for another). One client is also held by the LISTEN connection.
+    const pool = new pg.Pool({ connectionString: opts.url, max: 12 });
     const db: DB = {
       async query(sql, params = []) {
         const r = await pool.query(sql, params as any[]);
