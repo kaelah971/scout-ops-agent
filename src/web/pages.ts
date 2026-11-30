@@ -124,6 +124,25 @@ footer.foot{margin-top:56px;padding-top:22px;border-top:1px solid var(--line);co
 .hero{padding:54px 0 10px}
 .hero .lede{font-size:18px}
 .hero-cta{margin:26px 0 6px}
+@media (max-width:640px){
+  .wrap{padding:0 16px 70px}
+  .nav{top:8px;margin:8px 0 4px}
+  .nav-in{padding:6px 6px 6px 14px;gap:2px}
+  .nav a.link.opt{display:none}
+  .nav a.link{padding:8px 8px;font-size:13px}
+  .brand{font-size:12px;margin-right:6px}
+  h1{font-size:clamp(34px,9.5vw,46px)}
+  h2{font-size:24px;margin-top:34px}
+  .card{padding:20px 18px;border-radius:20px}
+  .step{padding:20px 18px;gap:14px;border-radius:20px}
+  .kv{grid-template-columns:1fr;gap:2px 0}
+  .kv dt{margin-top:10px}
+  .stat{padding:14px 14px 12px}
+  .stat b{font-size:26px}
+  .hero{padding:30px 0 6px}
+  .strip .when{display:none}
+  .g3,.g4{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+}
 `;
 
 const INTEGRATION_LABEL: Record<string, string> = {
@@ -145,8 +164,8 @@ function nav(c?: Chrome) {
     return `<div class="nav"><div class="nav-in">
       <span class="brand">SCOUT</span>
       <a class="link" href="/start">Try it</a>
-      <a class="link" href="/#how">How it works</a>
-      <a class="link" href="https://github.com/kaelah971/scout-ops-agent">Source</a>
+      <a class="link opt" href="/#how">How it works</a>
+      <a class="link opt" href="https://github.com/kaelah971/scout-ops-agent">Source</a>
       <span class="spacer"></span>
       <a class="cta" href="/app">Open console</a>
     </div></div>`;
@@ -156,10 +175,10 @@ function nav(c?: Chrome) {
     <a class="link" href="/app">Overview</a>
     <a class="link" href="/app/agents">Agents</a>
     <a class="link" href="/app/incidents">Incidents</a>
-    <a class="link" href="/app/handlers">Handlers</a>
-    <a class="link" href="/app/connectors">Connectors</a>
-    <a class="link" href="/app/policies">Policy</a>
-    <a class="link" href="/app/keys">Keys</a>
+    <a class="link opt" href="/app/handlers">Handlers</a>
+    <a class="link opt" href="/app/connectors">Connectors</a>
+    <a class="link opt" href="/app/policies">Policy</a>
+    <a class="link opt" href="/app/keys">Keys</a>
     <span class="spacer"></span>
     <a class="cta" href="/logout">Sign out</a>
   </div></div>`;
