@@ -11,6 +11,8 @@ export interface WorkerOptions {
   projectId: string;
   pollMs?: number;
   once?: boolean;
+  /** Incidents in flight at once. One slow ticket call must not hold up the queue. */
+  concurrency?: number;
   onLog?: (line: Record<string, unknown>) => void;
 }
 
@@ -45,16 +47,21 @@ export function createWake() {
 
 export async function runWorker(opts: WorkerOptions): Promise<{ processed: number }> {
   const pollMs = opts.pollMs ?? 400;
+  const concurrency = Math.max(1, Math.min(opts.concurrency ?? Number(process.env.SCOUT_WORKER_CONCURRENCY ?? 3), 10));
   const log = opts.onLog ?? ((line: Record<string, unknown>) => console.log(JSON.stringify(line)));
   const wake = createWake();
   let notified = 0;
-  const unlisten = opts.db.listen ? await opts.db.listen(INCIDENT_CHANNEL, () => {
-    notified++;
-    wake.ping();
-  }) : null;
-  log({ msg: "worker.listening", channel: INCIDENT_CHANNEL, listening: !!unlisten });
+  const unlisten = opts.db.listen
+    ? await opts.db.listen(INCIDENT_CHANNEL, () => {
+        notified++;
+        wake.ping();
+      })
+    : null;
+  log({ msg: "worker.listening", channel: INCIDENT_CHANNEL, listening: !!unlisten, concurrency });
+
   let processed = 0;
   let running = true;
+  const inFlight = new Set<Promise<void>>();
 
   const stop = () => {
     running = false;
@@ -62,28 +69,43 @@ export async function runWorker(opts: WorkerOptions): Promise<{ processed: numbe
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
 
-  while (running) {
-    const id = await claimNextIncident(opts.db, opts.projectId);
-    if (!id) {
-      if (opts.once) break;
-      // A notification wakes us immediately; the timer is only a safety net for a missed
-      // one (a worker that started after the notify, or a lost connection).
-      const how = await wake.wait(Math.max(pollMs, 5000));
-      log({ msg: "worker.idle", how, notified });
-      continue;
+  const lane = async () => {
+    while (running) {
+      if (inFlight.size >= concurrency) {
+        await Promise.race(inFlight);
+        continue;
+      }
+      const id = await claimNextIncident(opts.db, opts.projectId);
+      if (!id) {
+        if (opts.once) return;
+        // Notified instantly by ingestion; the timer only covers a missed notification.
+        const how = await wake.wait(Math.max(pollMs, 5000));
+        if (how === "timeout" && inFlight.size > 0) log({ msg: "worker.idle", how, notified, inFlight: inFlight.size });
+        continue;
+      }
+      const started = Date.now();
+      const tracker = { job: Promise.resolve() as Promise<void> };
+      tracker.job = (async () => {
+        try {
+          await processIncident(opts.deps, id, { claimed: true });
+          processed++;
+          log({ msg: "worker.processed", incident: id, ms: Date.now() - started });
+        } catch (err) {
+          log({ msg: "worker.error", incident: id, error: String(err).slice(0, 300) });
+        } finally {
+          inFlight.delete(tracker.job);
+        }
+      })();
+      inFlight.add(tracker.job);
+      if (opts.once) {
+        await tracker.job;
+        return;
+      }
     }
-    const started = Date.now();
-    try {
-      await processIncident(opts.deps, id, { claimed: true });
-      processed++;
-      log({ msg: "worker.processed", incident: id, ms: Date.now() - started });
-    } catch (err) {
-      // Leave the incident claimed-but-unfinished rather than pretending it was handled:
-      // a human sees `assessing` and the error in the log.
-      log({ msg: "worker.error", incident: id, error: String(err).slice(0, 300) });
-    }
-    if (opts.once) break;
-  }
+  };
+
+  await Promise.all(Array.from({ length: opts.once ? 1 : concurrency }, lane));
+  await Promise.all(inFlight);
   if (unlisten) await unlisten();
   return { processed };
 }
