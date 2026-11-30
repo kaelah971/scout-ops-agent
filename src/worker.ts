@@ -46,7 +46,12 @@ export function createWake() {
 export async function runWorker(opts: WorkerOptions): Promise<{ processed: number }> {
   const pollMs = opts.pollMs ?? 400;
   const wake = createWake();
-  const unlisten = opts.db.listen ? await opts.db.listen(INCIDENT_CHANNEL, () => wake.ping()) : null;
+  let notified = 0;
+  const unlisten = opts.db.listen ? await opts.db.listen(INCIDENT_CHANNEL, () => {
+    notified++;
+    wake.ping();
+  }) : null;
+  log({ msg: "worker.listening", channel: INCIDENT_CHANNEL, listening: !!unlisten });
   const log = opts.onLog ?? ((line) => console.log(JSON.stringify(line)));
   let processed = 0;
   let running = true;
@@ -63,7 +68,8 @@ export async function runWorker(opts: WorkerOptions): Promise<{ processed: numbe
       if (opts.once) break;
       // A notification wakes us immediately; the timer is only a safety net for a missed
       // one (a worker that started after the notify, or a lost connection).
-      await wake.wait(Math.max(pollMs, 5000));
+      const how = await wake.wait(Math.max(pollMs, 5000));
+      log({ msg: "worker.idle", how, notified });
       continue;
     }
     const started = Date.now();
