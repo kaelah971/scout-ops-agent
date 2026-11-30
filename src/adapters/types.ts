@@ -42,6 +42,8 @@ export interface MemoryStore {
     summary: string;
     metadata: Record<string, string | number | boolean>;
   }): Promise<{ status: "ok" | "unavailable"; note?: string }>;
+  /** Erasure: drop the vector when an incident is deleted, so memory cannot outlive it. */
+  delete?(ids: string[]): Promise<{ status: "ok" | "unavailable"; note?: string }>;
 }
 
 export interface ExecResult {

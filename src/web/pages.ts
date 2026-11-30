@@ -183,7 +183,7 @@ function nav(c?: Chrome) {
     <a class="link opt" href="/app/handlers">Handlers</a>
     <a class="link opt" href="/app/connectors">Connectors</a>
     <a class="link opt" href="/app/policies">Policy</a>
-    <a class="link opt" href="/app/keys">Keys</a>
+    <a class="link opt" href="/app/keys">Keys</a><a class="link opt" href="/app/retention">Retention</a>
     <span class="spacer"></span>
     <a class="cta" href="/logout">Sign out</a>
   </div></div>`;
@@ -474,6 +474,9 @@ ${canApprove ? approvalForm(i.id, last) : ""}
 <div class="row" style="margin-top:26px">
   <a class="btn ghost" href="/app/evidence/${esc(i.id)}">Evidence Passport</a>
   <a class="btn ghost" href="/v1/incidents/${esc(i.id)}/passport">JSON</a>
+  <form class="inline" method="post" action="/app/incidents/${esc(i.id)}/erase" onsubmit="return confirm('Erase this incident and its vector? The audit keeps only a tombstone.')">
+    <button class="btn ghost" type="submit">Erase</button>
+  </form>
 </div>`,
     c,
   );
@@ -729,6 +732,42 @@ ${configured.length ? `<div class="tablewrap" style="margin-top:22px"><table><th
 <h2>Built <span class="serif">in</span></h2>
 <div class="tablewrap"><table><thead><tr><th>Operation</th><th>Contract</th><th>Source</th><th>Verify</th></tr></thead><tbody>${built}</tbody></table></div>
 <p class="sectionnote" style="margin-top:14px">Only <span class="mono">https</span> to a public host. Loopback and link-local addresses are refused, and a handler with no verification endpoint can never be auto-retried.</p>`,
+    c,
+  );
+}
+
+export function retentionPage(c: Chrome, plan: any, result?: { applied: boolean; deleted: any; memory: any; cutoff: string } | null, error?: string) {
+  const r = result && typeof result === "object" ? result : null;
+  return shell(
+    "Retention",
+    `<section class="hero" style="padding-top:34px"><span class="kicker">Data lifecycle</span>
+<h1>Old evidence, <span class="serif">removed</span>.</h1>
+<p class="lede">Telemetry older than the window is deleted from Postgres, and the matching vectors are deleted from Pinecone. An incident deleted here is deleted there — memory cannot outlive the record.</p></section>
+${error ? `<p class="note err" style="margin-top:16px">${esc(error)}</p>` : ""}
+<div class="grid g3" style="margin-top:24px">
+  <div class="stat"><b>${plan.events}</b><span>events older than ${plan.days}d</span></div>
+  <div class="stat"><b>${plan.incidents}</b><span>incidents</span></div>
+  <div class="stat"><b>${plan.runs}</b><span>runs</span></div>
+</div>
+<p class="sectionnote" style="margin-top:12px">Cutoff ${esc(plan.cutoff.slice(0, 19).replace("T", " "))} UTC${plan.oldest ? ` · oldest incident ${esc(String(plan.oldest).slice(0, 10))}` : ""}.</p>
+<div class="card" style="margin-top:18px"><form method="post" action="/app/retention" class="row" style="align-items:flex-end">
+  <div><label class="f" for="days">Keep days</label><input id="days" type="text" name="days" value="${esc(plan.days)}" style="max-width:120px"></div>
+  <div><label class="f" for="mode">Mode</label><select id="mode" name="mode" style="min-width:200px">
+    <option value="dry">Dry run (count only)</option>
+    <option value="apply">Delete for real</option>
+  </select></div>
+  <div><button class="btn" type="submit">Run retention</button></div>
+</form></div>
+${r ? `<h2>Result</h2><div class="card">
+  <p class="sectionnote" style="margin:0 0 10px">${r.applied ? "Applied." : "Dry run — nothing was deleted."} Cutoff ${esc(String(r.cutoff).slice(0, 19).replace("T", " "))}.</p>
+  <dl class="kv">
+    <dt>Events</dt><dd>${r.deleted.events}</dd>
+    <dt>Incidents</dt><dd>${r.deleted.incidents}</dd>
+    <dt>Runs</dt><dd>${r.deleted.runs}</dd>
+    <dt>Vectors</dt><dd>${esc(r.memory.status)}${r.memory.ids ? ` · ${r.memory.ids} requested` : ""}</dd>
+  </dl></div>` : ""}
+<h2>Erase one incident</h2>
+<p class="sectionnote">Every incident page has an <b>Erase</b> action: it deletes the incident, its proposals, attempts and assessments, drops its vector, and leaves an append-only audit tombstone with counts — not content.</p>`,
     c,
   );
 }

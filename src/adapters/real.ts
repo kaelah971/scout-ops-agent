@@ -271,6 +271,16 @@ export class PineconeMemory implements MemoryStore {
     }
   }
 
+  async delete(ids: string[]) {
+    if (ids.length === 0) return { status: "ok" as const };
+    try {
+      await postJson(`${this.base}/namespaces/${this.namespace}/documents/delete`, this.headers, { ids });
+      return { status: "ok" as const };
+    } catch (err) {
+      return { status: "unavailable" as const, note: `Pinecone delete failed: ${String((err as Error).message ?? err)}` };
+    }
+  }
+
   async upsert(record: { id: string; summary: string; metadata: Record<string, string | number | boolean> }) {
     try {
       await postJson(`${this.base}/namespaces/${this.namespace}/documents/upsert`, this.headers, {

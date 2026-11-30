@@ -14,6 +14,7 @@ import { isReadAllowed } from "../handlers/registry.ts";
 import { handlerFromConfig, safeEndpoint, type HandlerConfigRow } from "../handlers/config.ts";
 import { listGatewayConnectors } from "../adapters/gateway.ts";
 import { simulatePolicy } from "../policy-sim.ts";
+import { planRetention, applyRetention, eraseIncident, DEFAULT_RETENTION_DAYS } from "../retention.ts";
 import { audit } from "../db/audit.ts";
 import { newId } from "../domain/ids.ts";
 import * as ui from "../web/pages.ts";
@@ -277,6 +278,17 @@ export function createApp(deps: AppDeps) {
     if (registry.forOperation(row.operation)?.contract.id === `cfg:${row.id}`) registry.remove(row.operation);
     return c.json({ ok: true });
   });
+  api.get("/retention", async (c) => c.json(await planRetention(db, projectId, Number(c.req.query("days") ?? DEFAULT_RETENTION_DAYS))));
+  api.post("/retention", async (c) => {
+    const b = (await c.req.json().catch(() => ({}))) as { days?: number; dry_run?: boolean };
+    const days = Number(b.days ?? DEFAULT_RETENTION_DAYS);
+    if (!Number.isFinite(days) || days < 1 || days > 3650) return c.json({ error: "days must be between 1 and 3650" }, 400);
+    return c.json(await applyRetention(db, adapters.memory, { projectId, days, dryRun: b.dry_run !== false, actor: "operator" }));
+  });
+  api.delete("/incidents/:id", async (c) => {
+    const r = await eraseIncident(db, adapters.memory, { projectId, incidentId: c.req.param("id"), actor: "operator" });
+    return r.ok ? c.json({ ok: true, memory: r.memory }) : c.json({ error: r.error }, 404);
+  });
   api.post("/policy/simulate", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { rules?: Record<string, unknown>; limit?: number };
     const bad = validateRules(b.rules);
@@ -512,6 +524,31 @@ export function createApp(deps: AppDeps) {
       return ui.agentPage(await chrome(), agent, runs, incidents);
     }),
   );
+
+  app.get("/app/retention", (c) =>
+    page(c, async () => {
+      const days = Number(c.req.query("days") ?? DEFAULT_RETENTION_DAYS);
+      const plan = await planRetention(db, projectId, Number.isFinite(days) ? days : DEFAULT_RETENTION_DAYS);
+      return ui.retentionPage(await chrome(), plan, (c.req.query("result") ?? null) as any, c.req.query("error") ?? undefined);
+    }),
+  );
+
+  app.post("/app/retention", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    const form = await c.req.parseBody();
+    const days = Number(form.days ?? DEFAULT_RETENTION_DAYS);
+    const mode = String(form.mode ?? "dry");
+    if (!Number.isFinite(days) || days < 1 || days > 3650) return c.redirect("/app/retention?error=days%20must%20be%20between%201%20and%203650");
+    const result = await applyRetention(db, adapters.memory, { projectId, days, dryRun: mode !== "apply", actor: "operator" });
+    const q = new URLSearchParams({ days: String(days), result: JSON.stringify({ applied: result.applied, deleted: result.deleted, memory: result.memory, cutoff: result.cutoff }) });
+    return c.redirect(`/app/retention?${q.toString()}`);
+  });
+
+  app.post("/app/incidents/:id/erase", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    const r = await eraseIncident(db, adapters.memory, { projectId, incidentId: c.req.param("id"), actor: "operator" });
+    return c.redirect(r.ok ? "/app/incidents" : `/app/incidents/${c.req.param("id")}`);
+  });
 
   app.get("/app/incidents", (c) =>
     page(c, async () => {
