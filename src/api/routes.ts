@@ -530,7 +530,16 @@ export function createApp(deps: AppDeps) {
       return ui.evidencePage(await chrome(), passportMarkdown(d), d.incident.id);
     }),
   );
-  app.get("/app/evidence/:id.md", (c) => c.redirect(`/app/evidence/${c.req.param("id")}`));
+  // A real file download, so an Evidence Passport does not need a third-party account.
+  app.get("/app/evidence/:id.md", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    const id = c.req.param("id").replace(/\.md$/, "");
+    const d = await incidentDetail(db, projectId, id);
+    if (!d) return c.text("not found", 404);
+    c.header("content-type", "text/markdown; charset=utf-8");
+    c.header("content-disposition", `attachment; filename="scout-evidence-${id}.md"`);
+    return c.body(passportMarkdown(d));
+  });
 
   return { app, enqueue, idle };
 }
