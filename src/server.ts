@@ -8,6 +8,7 @@ import { createApp } from "./api/routes.ts";
 import { newId } from "./domain/ids.ts";
 import { issueProjectKey } from "./api/auth.ts";
 import { POLICY_VERSION } from "./policy.ts";
+import { runWorker } from "./worker.ts";
 
 const need = (k: string, fallback?: string) => {
   const v = process.env[k] ?? fallback;
@@ -60,6 +61,7 @@ const registry = defaultRegistry({ sprite: adapters.sprite });
 for (const h of await configuredHandlers(db, project.id)) if (!registry.has(h.contract.operation)) registry.set(h);
 const publicUrl = process.env.SCOUT_PUBLIC_URL;
 
+const role = (process.env.SCOUT_ROLE ?? "all").toLowerCase();
 const { app } = createApp({
   db,
   registry,
@@ -67,14 +69,24 @@ const { app } = createApp({
   adminToken: need("SCOUT_ADMIN_TOKEN"),
   projectId: project.id,
   publicUrl,
+  // With a dedicated worker, the API must not process incidents itself.
+  queueInProcess: role === "all",
 });
 
 const port = Number(process.env.PORT ?? "8080");
+if (role === "worker") {
+  console.log(JSON.stringify({ msg: "worker.starting", project_id: project.id, engine: db.engine() }));
+  await runWorker({ db, deps: { db, registry, adapters }, projectId: project.id });
+  console.log(JSON.stringify({ msg: "worker.stopped" }));
+  process.exit(0);
+}
+
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
   console.log(
     JSON.stringify({
       msg: "scout.listening",
       port,
+      role,
       engine: db.engine(),
       policy_version: POLICY_VERSION,
       project_id: project.id,

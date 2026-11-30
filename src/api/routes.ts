@@ -27,6 +27,8 @@ export interface AppDeps {
   adminToken: string;
   projectId: string;
   publicUrl?: string;
+  /** false when a separate worker owns the queue. */
+  queueInProcess?: boolean;
   sleep?: (ms: number) => Promise<void>;
   backoffBaseMs?: number;
 }
@@ -69,13 +71,27 @@ export function createApp(deps: AppDeps) {
 
   // Incidents are processed one at a time, after the event has been acknowledged.
   let chain: Promise<unknown> = Promise.resolve();
+  const queueInProcess = deps.queueInProcess !== false;
   const enqueue = (incidentId: string) => {
+    if (!queueInProcess) return Promise.resolve(); // a worker will claim it
     chain = chain.then(() => processIncident(pipeline, incidentId)).catch((err) => {
       console.error(JSON.stringify({ msg: "pipeline.error", incidentId, error: String(err) }));
     });
     return chain;
   };
   const idle = () => chain;
+
+  /** Wait until SCOUT has reached a terminal status, whether it processed in-process or in a worker. */
+  const settled = async (incidentId: string, timeoutMs = 25_000) => {
+    const terminal = new Set(["recovered", "resolved_no_retry", "blocked", "awaiting_approval", "outcome_unknown", "failed", "rejected", "recovery_unavailable", "recovery_failed"]);
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      const row = await db.one<{ status: string }>("select status from incidents where id = $1", [incidentId]);
+      if (!row || terminal.has(row.status)) return row?.status ?? null;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return null;
+  };
 
   // Public sandbox: anyone can watch one real request. Rate limited, and the result is
   // reachable only through a signed link for that run.
@@ -366,7 +382,7 @@ export function createApp(deps: AppDeps) {
       await ingest(db, projectId, { schema_version: "1", event_id: randomUUID(), occurred_at: stamp(), event_type: "run_failed", ...common });
       if (r.ok && r.incident_id) {
         await enqueue(r.incident_id);
-        await idle();
+        await settled(r.incident_id);
       }
     }
     return c.redirect(`/r/${signRun(runId)}`);

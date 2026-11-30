@@ -87,15 +87,37 @@ export function diagnose(ctx: IncidentContext) {
   return { error_class: cls, observed_facts: facts, hypotheses: [hyp[cls] ?? hyp.unknown] };
 }
 
-export async function processIncident(deps: PipelineDeps, incidentId: string): Promise<void> {
+/**
+ * Take ownership of one open incident for this worker. `for update skip locked` means two
+ * workers polling at once can never claim the same row, even without the status check.
+ */
+export async function claimNextIncident(db: DB, projectId: string): Promise<string | null> {
+  const row = await db.one<{ id: string }>(
+    `update incidents set status = 'assessing', updated_at = now()
+     where id = (
+       select id from incidents
+       where project_id = $1 and status = 'open'
+       order by created_at
+       for update skip locked
+       limit 1
+     ) and status = 'open'
+     returning id`,
+    [projectId],
+  );
+  return row?.id ?? null;
+}
+
+export async function processIncident(deps: PipelineDeps, incidentId: string, opts: { claimed?: boolean } = {}): Promise<void> {
   const { db, registry, adapters } = deps;
   // Claim the incident atomically. A duplicate enqueue (retry, two workers, a replayed
   // batch) must not process the same incident twice: the policy would act twice.
-  const claimed = await db.query(
-    "update incidents set status = 'assessing', updated_at = now() where id = $1 and status = 'open' returning id",
-    [incidentId],
-  );
-  if (claimed.length === 0) return;
+  if (!opts.claimed) {
+    const claimed = await db.query(
+      "update incidents set status = 'assessing', updated_at = now() where id = $1 and status = 'open' returning id",
+      [incidentId],
+    );
+    if (claimed.length === 0) return;
+  }
 
   const built = await buildContext(db, incidentId);
   if (!built) return;
