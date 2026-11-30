@@ -531,7 +531,7 @@ export function createApp(deps: AppDeps) {
     }),
   );
   // A real file download, so an Evidence Passport does not need a third-party account.
-  app.get("/app/evidence/:id.md", async (c) => {
+  app.get("/app/evidence/:id/download", async (c) => {
     if (!isOperator(c)) return c.redirect("/login");
     const id = (c.req.param("id") ?? "").replace(/\.md$/, "");
     const d = await incidentDetail(db, projectId, id);

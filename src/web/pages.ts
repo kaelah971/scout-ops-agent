@@ -312,7 +312,7 @@ ${freshKey ? `<div class="card" style="border-color:var(--accent)"><b style="fon
 export function evidencePage(c: Chrome, markdown: string, id: string) {
   return shell(
     `Evidence ${id}`,
-    `<h1>Evidence Passport</h1><p class="lede">Generated from stored rows. <a href="/app/evidence/${esc(id)}.md">Download Markdown</a> · <a href="/v1/incidents/${esc(id)}/passport">JSON</a></p>
+    `<h1>Evidence Passport</h1><p class="lede">Generated from stored rows. <a href="/app/evidence/${esc(id)}/download">Download Markdown</a> · <a href="/v1/incidents/${esc(id)}/passport">JSON</a></p>
 <pre>${esc(markdown)}</pre>`,
     c,
   );
