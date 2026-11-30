@@ -56,6 +56,10 @@ p{margin:0 0 12px}
 .s-awaiting_approval{background:var(--hold);color:var(--hold-ink)}
 .s-open,.s-assessing,.s-verifying,.s-recovering{background:var(--warn);color:var(--warn-ink)}
 .s-failed,.s-recovery_failed{background:#F3D2D2;color:#6B2020}
+.d-AUTO_RETRY{background:var(--ok);color:var(--ok-ink)}
+.d-VERIFY_FIRST{background:var(--warn);color:var(--warn-ink)}
+.d-REQUIRE_APPROVAL{background:var(--hold);color:var(--hold-ink)}
+.d-BLOCK{background:var(--stop);color:var(--stop-ink)}
 
 /* cards */
 .card{background:var(--surface);border-radius:var(--r);padding:26px 26px}
@@ -436,7 +440,7 @@ export function incidentPage(c: Chrome, d: any, handlers: any[]) {
     `<section class="hero" style="padding-top:34px">
   <span class="kicker">Incident</span>
   <h1 style="font-size:clamp(30px,4.4vw,44px)">${esc(ev.operation?.name ?? i.error_signature)}</h1>
-  <div class="row" style="margin-top:8px">${pill(i.status)}<span class="pill">${esc(last?.outcome ?? "pending")}</span><span class="pill">risk ${esc(last?.risk ?? "—")}</span></div>
+  <div class="row" style="margin-top:8px">${pill(i.status)}<span class="pill d-${esc(last?.outcome ?? "NONE")}">${esc(last?.outcome ?? "pending")}</span><span class="pill">risk ${esc(last?.risk ?? "—")}</span></div>
 </section>
 
 <div class="card" style="margin-top:22px"><dl class="kv">
