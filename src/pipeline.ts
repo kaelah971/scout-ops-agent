@@ -9,7 +9,8 @@ import type { DB } from "./db/pg.ts";
 import { newId, nowIso } from "./domain/ids.ts";
 import { sha256, stableStringify, asJson } from "./domain/json.ts";
 import { audit } from "./db/audit.ts";
-import { evaluate, backoffMs, classifyError, DEFAULT_RULES, POLICY_VERSION, type Decision } from "./policy.ts";
+import { evaluate, backoffMs, classifyError, DEFAULT_RULES, POLICY_VERSION, type Decision, type PolicyRules } from "./policy.ts";
+import { activePolicy } from "./policy-store.ts";
 import type { HandlerRegistry, HandlerPayload, RecoveryHandler } from "./handlers/registry.ts";
 import type { Adapters } from "./adapters/index.ts";
 import type { IncidentContext } from "./adapters/types.ts";
@@ -184,13 +185,17 @@ export async function processIncident(deps: PipelineDeps, incidentId: string, op
     idempotency_key: event.operation?.idempotency_key,
     args: (event.evidence?.safe_metadata as HandlerPayload["args"]) ?? {},
   };
+  // The rules that are live now, not the ones compiled in. Every proposal records which.
+  const policy = await activePolicy(db, projectId);
   const decision = evaluate({
     operation: { name: ctx.operation.name, idempotent: ctx.operation.idempotent, side_effect: ctx.operation.side_effect as any },
     error: { class: ctx.error.class as any, http_status: ctx.error.http_status },
     handler: handler?.contract ?? null,
     attempts_so_far: 0,
     assessment,
+    rules: policy.rules,
   });
+  decision.policy_version = policy.version;
   const proposalId = await createProposal(db, incidentId, handler, decision, payload);
   await audit(db, projectId, "policy", "policy.decided", incidentId, { outcome: decision.outcome, risk: decision.risk, proposal: proposalId });
 
@@ -319,13 +324,16 @@ async function autoRetry(deps: PipelineDeps, projectId: string, incidentId: stri
 
   // Budget exhausted: escalate to a human instead of looping.
   await db.query("update proposals set status = 'exhausted' where id = $1", [proposalId]);
+  const policy = await activePolicy(db, projectId);
   const next = evaluate({
     operation: { name: payload.operation, idempotent: h.contract.idempotent, side_effect: h.contract.side_effect },
     error: { class: "http_5xx" },
     handler: h.contract,
-    attempts_so_far: DEFAULT_RULES.max_auto_retries,
+    attempts_so_far: policy.rules.max_auto_retries,
     assessment: null,
+    rules: policy.rules,
   });
+  next.policy_version = policy.version;
   const nextId = await createProposal(db, incidentId, h, next, payload);
   await awaitApproval(db, incidentId, nextId, next.risk);
   const built = await buildContext(db, incidentId);
@@ -410,7 +418,8 @@ export async function decideApproval(
     await db.query("update proposals set status = 'expired' where id = $1", [p.id]);
     return reject(410, "approval window expired; a new proposal is required");
   }
-  if (p.policy_version !== POLICY_VERSION) return reject(409, "policy version changed since proposal; re-evaluate");
+  const policy = await activePolicy(db, inc.project_id);
+  if (p.policy_version !== policy.version) return reject(409, `policy moved to ${policy.version} since this proposal; re-evaluate`);
   // jsonb normalises key order, so re-hash the canonical form rather than the raw column.
   if (sha256(stableStringify(asJson(p.payload))) !== p.payload_hash) return reject(409, "stored payload integrity check failed");
   if (args.payloadHash !== p.payload_hash) return reject(409, "payload hash mismatch: approval is bound to the exact action shown");

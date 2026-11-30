@@ -181,9 +181,14 @@ create table if not exists policies (
   project_id text not null references projects(id) on delete cascade,
   version    text not null,
   rules      jsonb not null,
+  note       text,
+  created_by text,
   active     boolean not null default true,
   created_at timestamptz not null default now()
 );
+alter table policies add column if not exists note text;
+alter table policies add column if not exists created_by text;
+create unique index if not exists policies_one_active on policies(project_id) where active;
 
 create table if not exists proposals (
   id             text primary key,

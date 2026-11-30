@@ -16,6 +16,7 @@ import { listGatewayConnectors } from "../adapters/gateway.ts";
 import { simulatePolicy } from "../policy-sim.ts";
 import { planRetention, applyRetention, eraseIncident, DEFAULT_RETENTION_DAYS } from "../retention.ts";
 import { computeMetrics } from "../metrics.ts";
+import { activePolicy, policyHistory, publishPolicy, revertPolicy, validateRules } from "../policy-store.ts";
 import { principalForToken, createUser, listUsers, setUserDisabled, roleAtLeast, ROLES, type Principal, type Role } from "./users.ts";
 import { audit } from "../db/audit.ts";
 import { newId } from "../domain/ids.ts";
@@ -36,23 +37,6 @@ export interface AppDeps {
 
 type Vars = { projectId: string; principal: Principal };
 
-/** Rules arrive from an operator, so validate rather than trust. */
-function validateRules(rules: unknown): string | null {
-  if (rules === undefined) return null;
-  if (typeof rules !== "object" || rules === null || Array.isArray(rules)) return "rules must be an object";
-  const r = rules as Record<string, unknown>;
-  const sides = ["none", "read", "write", "payment", "message", "destructive"];
-  if (r.max_auto_retries !== undefined && (typeof r.max_auto_retries !== "number" || r.max_auto_retries < 0 || r.max_auto_retries > 10))
-    return "max_auto_retries must be a number between 0 and 10";
-  if (r.min_confidence_for_auto !== undefined && (typeof r.min_confidence_for_auto !== "number" || r.min_confidence_for_auto < 0 || r.min_confidence_for_auto > 1))
-    return "min_confidence_for_auto must be between 0 and 1";
-  if (r.high_risk_side_effects !== undefined) {
-    if (!Array.isArray(r.high_risk_side_effects)) return "high_risk_side_effects must be an array";
-    for (const v of r.high_risk_side_effects) if (!sides.includes(String(v))) return `unknown side effect: ${String(v)}`;
-  }
-  return null;
-}
-
 /** Safely exercise a console handler: verification only. Execute is never called here. */
 async function testHandlerVerification(db: DB, row: HandlerConfigRow, actor: string) {
   const h = handlerFromConfig(row);
@@ -62,7 +46,11 @@ async function testHandlerVerification(db: DB, row: HandlerConfigRow, actor: str
     ? await h.verify({ operation: row.operation, idempotency_key: `test-${newId("x")}`, args: {} })
     : { state: "unknown" as const, detail: "No verification endpoint configured." };
   const ms = Date.now() - started;
-  await audit(db, row.project_id, actor, result.state === "completed" ? "handler.verified" : "handler.verify_failed", row.id, { state: result.state, detail: result.detail, ms });
+  await audit(db, row.project_id, actor, result.state === "completed" ? "handler.verified" : "handler.verify_failed", row.id, {
+    state: result.state,
+    detail: result.detail,
+    ms,
+  });
   return { result: { ...result, ms } };
 }
 
@@ -369,7 +357,20 @@ export function createApp(deps: AppDeps) {
     if (bad) return c.json({ error: bad }, 400);
     return c.json(await simulatePolicy(db, registry, { rules: b.rules as any, limit: b.limit }));
   });
-  api.get("/policies", (c) => c.json({ version: POLICY_VERSION, rules: DEFAULT_RULES, approval_ttl_ms: APPROVAL_TTL_MS }));
+  api.get("/policies", async (c) => {
+    const active = await activePolicy(db, projectId);
+    return c.json({ active, history: await policyHistory(db, projectId), approval_ttl_ms: APPROVAL_TTL_MS });
+  });
+  api.post("/policies", requireRole("owner"), async (c) => {
+    const b = (await c.req.json().catch(() => ({}))) as { rules?: Record<string, unknown>; note?: string };
+    const r = await publishPolicy(db, { projectId, rules: (b.rules ?? {}) as any, note: b.note, actor: await actor(c) });
+    if (r.error) return c.json({ error: r.error }, 400);
+    return c.json({ ok: true, version: r.version, diff: r.diff }, 201);
+  });
+  api.post("/policies/:version/activate", requireRole("owner"), async (c) => {
+    const r = await revertPolicy(db, { projectId, version: c.req.param("version"), actor: await actor(c) });
+    return r.error ? c.json({ error: r.error }, 400) : c.json({ ok: true, version: r.version });
+  });
   api.get("/integrations", (c) => c.json(integrations()));
   api.get("/keys", async (c) => c.json(await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id = $1 order by created_at desc", [projectId])));
   api.post("/keys", requireRole("owner"), async (c) => {
@@ -634,6 +635,27 @@ export function createApp(deps: AppDeps) {
     return c.redirect("/app/users");
   });
 
+  app.post("/app/policies/publish", async (c) => {
+    const me = await pageRole(c, "owner");
+    if (!me) return c.redirect("/app/policies");
+    const form = await c.req.parseBody();
+    let rules: Record<string, unknown>;
+    try {
+      rules = JSON.parse(String(form.rules ?? "{}"));
+    } catch {
+      return c.redirect("/app/policies?error=that%20is%20not%20valid%20JSON");
+    }
+    const r = await publishPolicy(db, { projectId, rules: rules as any, note: String(form.note ?? "") || undefined, actor: me.email });
+    return c.redirect(r.error ? `/app/policies?error=${encodeURIComponent(r.error)}` : "/app/policies?published=1");
+  });
+
+  app.post("/app/policies/:version/activate", async (c) => {
+    const me = await pageRole(c, "owner");
+    if (!me) return c.redirect("/app/policies");
+    const r = await revertPolicy(db, { projectId, version: c.req.param("version"), actor: me.email });
+    return c.redirect(r.error ? `/app/policies?error=${encodeURIComponent(r.error)}` : "/app/policies?published=1");
+  });
+
   app.get("/app/retention", (c) =>
     page(c, async () => {
       const days = Number(c.req.query("days") ?? DEFAULT_RETENTION_DAYS);
@@ -706,7 +728,11 @@ export function createApp(deps: AppDeps) {
   );
 
   app.get("/app/policies", (c) =>
-    page(c, async () => ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list(), undefined, JSON.stringify(DEFAULT_RULES, null, 2))),
+    page(c, async () => {
+      const active = await activePolicy(db, projectId);
+      const history = await policyHistory(db, projectId);
+      return ui.policiesPage(await chrome(), active.rules, active.version, registry.list(), undefined, JSON.stringify(active.rules, null, 2), history, await pageRole(c, "owner"));
+    }),
   );
 
   app.post("/app/policies/simulate", async (c) => {
@@ -722,7 +748,8 @@ export function createApp(deps: AppDeps) {
     const bad = validateRules(parsed);
     if (bad) return c.html(ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list(), { error: bad }, draft), 400);
     const sim = await simulatePolicy(db, registry, { rules: parsed as any });
-    return c.html(ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list(), { result: sim }, draft));
+    const active = await activePolicy(db, projectId);
+    return c.html(ui.policiesPage(await chrome(), active.rules, active.version, registry.list(), { result: sim }, draft, await policyHistory(db, projectId), await pageRole(c, "owner")));
   });
 
   app.get("/app/keys", (c) =>

@@ -522,6 +522,8 @@ export function policiesPage(
   handlers: any[],
   sim?: { result?: any; error?: string },
   draft?: string,
+  history: any[] = [],
+  me?: any,
 ) {
   const rows = handlers
     .map(
@@ -574,6 +576,23 @@ export function policiesPage(
   ${sim?.error ? `<p class="note err" style="margin-top:14px">${esc(sim.error)}</p>` : ""}
 </div>
 ${resultBlock}
+
+${me ? `<h2>Publish a change</h2>
+<p class="sectionnote">Saving creates a new version, attributes it to you, and invalidates any approval granted under the old rules. The old version stays in the history and can be restored.</p>
+<div class="card"><form method="post" action="/app/policies/publish" class="stack">
+  <div><label class="f" for="pub">Rules (JSON)</label>
+  <textarea id="pub" name="rules" spellcheck="false" style="width:100%;min-height:150px;padding:14px;border-radius:14px;border:0;background:#fff;color:var(--ink);font:12.5px/1.7 var(--mono);box-shadow:inset 0 0 0 1px var(--line)">${esc(draft ?? JSON.stringify(rules, null, 2))}</textarea></div>
+  <div><label class="f" for="note">Note</label><input id="note" type="text" name="note" placeholder="why this change" spellcheck="false"></div>
+  <div><button class="btn" type="submit">Publish as a new version</button></div>
+</form></div>` : `<p class="sectionnote">Only an owner can change the rules. You can still run a simulation.</p>`}
+
+<h2>Version history</h2>
+${history.length > 1 ? `<div class="tablewrap"><table><thead><tr><th>Version</th><th>Rules</th><th>By</th><th>When</th><th></th></tr></thead><tbody>
+${history.map((h) => `<tr><td><b>${esc(h.version)}</b>${h.active ? ` <span class="pill s-recovered">active</span>` : ""}<div class="mono">${esc(h.note ?? "")}</div></td>
+<td class="mono">retries ${esc(h.rules.max_auto_retries)} · conf ${esc(h.rules.min_confidence_for_auto)} · high ${esc((h.rules.high_risk_side_effects ?? []).join(","))}</td>
+<td class="mono">${esc(h.created_by ?? "")}</td><td class="mono">${when(h.created_at)}</td>
+<td>${!h.active && me ? `<form class="inline" method="post" action="/app/policies/${esc(h.version)}/activate"><button class="btn ghost small" type="submit">Restore</button></form>` : ""}</td></tr>`).join("")}
+</tbody></table></div>` : `<div class="empty">One version so far. Publishing creates the second.</div>`}
 
 <h2>Current rules</h2>
 <div class="card"><pre>${esc(JSON.stringify(rules, null, 2))}</pre></div>
