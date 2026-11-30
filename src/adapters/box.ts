@@ -22,7 +22,7 @@ export class BoxVault implements Vault {
       const form = new FormData();
       form.append("attributes", JSON.stringify({ name: input.name, parent: { id: this.folder } }));
       form.append("file", new Blob([input.content], { type: "text/markdown" }), input.name);
-      const res = await fetch(`${this.base}/2.0/files/content`, { method: "POST", body: form, signal: AbortSignal.timeout(20_000) });
+      const res = await fetch(`${this.base}/upload/files/content`, { method: "POST", body: form, signal: AbortSignal.timeout(20_000) });
       const body = await res.text();
       if (!res.ok) return { ok: false, note: `Box ${res.status}: ${body.slice(0, 180)}` };
       const json = JSON.parse(body) as { entries?: Array<{ id?: string }> };

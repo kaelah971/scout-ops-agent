@@ -2,6 +2,7 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { JevAssessor, OpenRouterAssessor, PineconeMemory } from "../src/adapters/real.ts";
 import { adaptersFromEnv } from "../src/adapters/index.ts";
+import { BoxVault } from "../src/adapters/box.ts";
 import type { IncidentContext } from "../src/adapters/types.ts";
 
 const realFetch = globalThis.fetch;
@@ -138,4 +139,24 @@ test("env: OPENROUTER_CONNECTOR_URL wins and selects the connector path", () => 
   const a = adaptersFromEnv({ OPENROUTER_CONNECTOR_URL: "https://api.sprites.dev/v1/gateway/openrouter/conn_9", TYPESAFE_API_KEY: "x" }).assessor;
   assert.ok(a instanceof OpenRouterAssessor);
   assert.equal(a.configured(), true);
+});
+
+test("Box: uploads to the gateway's upload endpoint as multipart", async () => {
+  const realFetch = globalThis.fetch;
+  let seen: { url: string; form: any } | null = null;
+  globalThis.fetch = (async (url: any, init: any) => {
+    seen = { url: String(url), form: init?.body };
+    return new Response('{"entries":[{"id":"file_9"}]}', { status: 201 });
+  }) as typeof fetch;
+  try {
+    const vault = new BoxVault({ base: "https://api.sprites.dev/v1/gateway/box/conn_1", folderId: "0" });
+    const r = await vault.upload({ name: "passport.md", content: "# Evidence" });
+    assert.equal(r.ok, true);
+    assert.equal(r.id, "file_9");
+    assert.ok(seen!.url.endsWith("/upload/files/content"), seen!.url);
+    assert.ok(seen!.form instanceof FormData, "multipart, because attributes must precede the file");
+    assert.match(String(seen!.form.get("attributes")), /"name":"passport\.md"/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
