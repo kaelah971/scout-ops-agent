@@ -270,6 +270,14 @@ async function autoRetry(deps: PipelineDeps, projectId: string, incidentId: stri
       await db.query("update proposals set status = $1 where id = $2", [recovered ? "done" : "unverified", proposalId]);
       await setIncident(db, incidentId, { status: recovered ? "recovered" : "outcome_unknown" });
       await audit(db, projectId, "scout", recovered ? "recovery.verified" : "recovery.unverified", incidentId, { detail: v.detail });
+      if (deps.adapters.notifier.configured()) {
+        const link = process.env.SCOUT_PUBLIC_URL ? ` · <${process.env.SCOUT_PUBLIC_URL.replace(/\/$/, "")}/app/incidents/${incidentId}|open the incident>` : "";
+        await deps.adapters.notifier.send({
+          incidentId,
+          title: `SCOUT: ${recovered ? "recovered" : "outcome unknown"} · ${payload.operation}`,
+          text: `${v.detail}${link}`,
+        });
+      }
       return;
     }
     if (r.result === "unavailable") break;
@@ -333,6 +341,17 @@ async function raiseTicket(deps: PipelineDeps, projectId: string, incidentId: st
   ].join("\n");
 
   const r = await issues.file({ incidentId, title: `SCOUT: ${d.outcome} — ${ctx.operation.name} (${ctx.error.class})`, body, labels: ["scout"] });
+
+  // Tell a person where they already watch, not only where the repository is.
+  if (deps.adapters.notifier.configured()) {
+    const link = base ? ` · <${base}/app/incidents/${incidentId}|open the incident>` : "";
+    const n = await deps.adapters.notifier.send({
+      incidentId,
+      title: `SCOUT: ${d.outcome} · ${ctx.operation.name} · ${ctx.error.class}${ctx.error.http_status ? ` ${ctx.error.http_status}` : ""}`,
+      text: `${d.reasons[0] ?? ""}${link}`,
+    });
+    await audit(db, projectId, "scout", n.ok ? "notify.sent" : "notify.failed", incidentId, { note: n.note ?? deps.adapters.notifier.name });
+  }
   await audit(db, projectId, "scout", r.ok ? "ticket.filed" : "ticket.failed", incidentId, { url: r.url, note: r.note });
   if (r.ok && r.url) await db.query("update incidents set issue_url = $1 where id = $2", [r.url, incidentId]);
 }

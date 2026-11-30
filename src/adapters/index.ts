@@ -4,6 +4,7 @@
 import { QUESTION_SET_VERSION, type Assessor, type MemoryStore, type SpriteRuntime } from "./types.ts";
 import { JevAssessor, OpenRouterAssessor, PineconeMemory, FlySprite } from "./real.ts";
 import { GitHubIssues, NoIssueSink, type IssueSink } from "./github.ts";
+import { SlackNotifier, NoNotifier, type Notifier } from "./notify.ts";
 
 export { QUESTION_SET_VERSION };
 
@@ -64,6 +65,7 @@ export interface Adapters {
   memory: MemoryStore;
   sprite: SpriteRuntime;
   issues: IssueSink;
+  notifier: Notifier;
 }
 
 export function adaptersFromEnv(env: Record<string, string | undefined> = process.env): Adapters {
@@ -92,5 +94,10 @@ export function adaptersFromEnv(env: Record<string, string | undefined> = proces
       ? new GitHubIssues({ base: env.GITHUB_CONNECTOR_URL, repo: env.GITHUB_REPO })
       : new NoIssueSink("GitHub connector is not configured (set GITHUB_CONNECTOR_URL and GITHUB_REPO).");
 
-  return { assessor, memory, sprite, issues };
+  const notifier: Notifier =
+    env.SLACK_CONNECTOR_URL && env.SLACK_CHANNEL
+      ? new SlackNotifier({ base: env.SLACK_CONNECTOR_URL, channel: env.SLACK_CHANNEL })
+      : new NoNotifier("Slack is not configured (set SLACK_CONNECTOR_URL and SLACK_CHANNEL).");
+
+  return { assessor, memory, sprite, issues, notifier };
 }

@@ -27,6 +27,7 @@ function adapters(): Adapters {
     memory: new UnavailableMemory("off"),
     sprite: new UnavailableSprite("off"),
     issues: { name: "none", configured: () => false, file: async () => ({ ok: false }) },
+    notifier: { name: "none", configured: () => false, send: async () => ({ ok: false }) },
   };
 }
 

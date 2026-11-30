@@ -8,6 +8,7 @@ import { UnavailableAssessor, UnavailableMemory, UnavailableSprite } from "../sr
 import type { IssueSink } from "../src/adapters/github.ts";
 import type { Adapters } from "../src/adapters/index.ts";
 import type { MemoryStore } from "../src/adapters/types.ts";
+import { SlackNotifier } from "../src/adapters/notify.ts";
 import { issueProjectKey, hashKey } from "../src/api/auth.ts";
 import { newId } from "../src/domain/ids.ts";
 
@@ -34,7 +35,7 @@ function fakeIssues(): IssueSink {
 }
 
 function adapters(): Adapters {
-  return { assessor: new UnavailableAssessor("none", "not configured in tests"), memory, sprite: new UnavailableSprite("no sprite in tests"), issues: fakeIssues() };
+  return { assessor: new UnavailableAssessor("none", "not configured in tests"), memory, sprite: new UnavailableSprite("no sprite in tests"), issues: fakeIssues(), notifier: { name: "none", configured: () => false, send: async () => ({ ok: false }) } };
 }
 
 async function setup() {
@@ -401,6 +402,31 @@ test("sandbox: a visitor can watch one real request and gets a signed link", asy
     // A tampered signature is refused.
     const broken = loc.replace(/.$/, "x");
     assert.equal((await app.request(broken)).status, 404);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("slack: a decision that needs a human is announced once, through the connector", async () => {
+  const realFetch = globalThis.fetch;
+  const posts: Array<{ url: string; body: any }> = [];
+  globalThis.fetch = (async (url: any, init: any) => {
+    posts.push({ url: String(url), body: JSON.parse(String(init?.body ?? "{}")) });
+    return new Response('{"ok":true}', { status: 200 });
+  }) as typeof fetch;
+  try {
+    const ads = { ...adapters(), notifier: new SlackNotifier({ base: "https://api.sprites.dev/v1/gateway/slack_bot/conn_1", channel: "#ops" }) };
+    const a = createApp({ db, registry: handlers, adapters: ads, adminToken: ADMIN, projectId, sleep: async () => {}, backoffBaseMs: 1 });
+    const r = await failStep(a.app, { name: "http.read", idempotent: true, side_effect: "read" }, { class: "permission", http_status: 403 });
+    await a.idle();
+
+    const slack = posts.filter((p) => p.url.endsWith("/chat.postMessage"));
+    assert.equal(slack.length, 1, "one message per incident, not one per stage");
+    assert.equal(slack[0].body.channel, "#ops");
+    assert.match(slack[0].body.text, /BLOCK/);
+    assert.match(slack[0].body.text, /http\.read/);
+    const auditRow = await db.one<any>("select action from audit where action = 'notify.sent'");
+    assert.ok(auditRow, "delivery is audited");
   } finally {
     globalThis.fetch = realFetch;
   }

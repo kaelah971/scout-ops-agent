@@ -94,6 +94,7 @@ export function createApp(deps: AppDeps) {
     memory: adapters.memory.configured(),
     sprite: adapters.sprite.configured(),
     issues: adapters.issues.configured(),
+    notifier: adapters.notifier.configured(),
   });
   const chrome = async (): Promise<ui.Chrome> => {
     const ws = await db.one<{ owner_email: string }>("select owner_email from workspaces order by created_at limit 1");
