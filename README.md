@@ -94,6 +94,6 @@ sdk/                 TypeScript SDK for agents
 
 - Single-operator auth: one operator token plus per-project keys with rotation and revocation. The PRD asks for a mature auth provider with workspaces, roles and per-user approval rights; `src/api/auth.ts` is the seam for it.
 - One process owns the queue. Incidents are processed serially in-process; a second instance would need a real queue (the action-id uniqueness already makes execution safe to retry).
-- Sprite exec/checkpoint needs `SPRITE_TOKEN`; without it, approved recovery reports `recovery_unavailable`.
+- Sprite exec/checkpoint uses `SPRITE_TOKEN` from the service environment. That is the broadest credential in the system, which is why the only registered destructive handler is a checkpoint plus one fixed command.
 - Model assessment is advisory and currently unavailable unless an OpenRouter or Jev connector with credit is configured. The policy still decides without it.
 - Universal support means event ingestion plus registered handlers. It is not arbitrary control over a customer's host.
