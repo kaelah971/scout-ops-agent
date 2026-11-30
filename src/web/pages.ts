@@ -142,7 +142,7 @@ ${strips ? `<div class="strips">${strips}</div>` : `<div class="empty">No incide
 export function agentsPage(c: Chrome, agents: any[], baseUrl: string) {
   const rows = agents
     .map(
-      (a) => `<tr><td><b>${esc(a.name)}</b><div class="mono">${esc(a.id)}</div></td>
+      (a) => `<tr><td><a href="/app/agents/${esc(a.id)}"><b>${esc(a.name)}</b></a><div class="mono">${esc(a.id)}</div></td>
 <td>${esc(a.runtime_type)}${a.runtime_ref ? `<div class="mono">${esc(a.runtime_ref)}</div>` : ""}</td>
 <td>${pill(a.status)}</td><td>${when(a.last_seen_at)}</td>
 <td class="mono">${a.runs ?? 0} runs · ${a.incidents ?? 0} incidents</td></tr>`,
@@ -165,6 +165,21 @@ const scout = new Scout({
 const run = scout.startRun();
 await run.step("charge", { name: "payments.charge", side_effect: "payment", idempotent: false }, () => charge());</pre>
 <div class="note">Create a project key under <a href="/app/keys">Keys</a>. The hash is stored; the plaintext is shown once.</div>`,
+    c,
+  );
+}
+
+export function agentPage(c: Chrome, agent: any, runs: any[], incidents: any[]) {
+  const runRows = runs.map((r) => `<tr><td><a href="/app/runs/${esc(r.id)}">${esc(r.external_run_id)}</a></td><td>${pill(r.status)}</td><td>${when(r.started_at)}</td><td class="mono">${r.steps ?? 0} steps</td></tr>`).join("");
+  const incRows = incidents.map((i) => `<tr><td><a href="/app/incidents/${esc(i.id)}">${esc(String(i.error_signature).split(":")[0])}</a></td><td>${esc(i.decision ?? "—")}</td><td>${pill(i.status)}</td><td>${when(i.created_at)}</td></tr>`).join("");
+  return shell(
+    agent.name,
+    `<h1>${esc(agent.name)}</h1>
+<dl class="kv"><dt>Agent id</dt><dd class="mono">${esc(agent.id)}</dd>
+<dt>Runtime</dt><dd>${esc(agent.runtime_type)}${agent.runtime_ref ? ` · <span class="mono">${esc(agent.runtime_ref)}</span>` : ""}</dd>
+<dt>Status</dt><dd>${pill(agent.status)}</dd><dt>Last seen</dt><dd>${when(agent.last_seen_at)}</dd></dl>
+<h2>Runs</h2>${runs.length ? `<table><thead><tr><th>Run</th><th>Status</th><th>Started</th><th></th></tr></thead><tbody>${runRows}</tbody></table>` : `<div class="empty">No runs yet.</div>`}
+<h2>Incidents</h2>${incidents.length ? `<table><thead><tr><th>Operation</th><th>Decision</th><th>Status</th><th>Opened</th></tr></thead><tbody>${incRows}</tbody></table>` : `<div class="empty">Nothing has failed for this agent. That is allowed.</div>`}`,
     c,
   );
 }

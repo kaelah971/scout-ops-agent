@@ -418,6 +418,23 @@ export function createApp(deps: AppDeps) {
     return c.redirect("/app/handlers");
   });
 
+  app.get("/app/agents/:id", (c) =>
+    page(c, async () => {
+      const agent = await db.one("select * from agents where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
+      if (!agent) return ui.overviewPage(await chrome(), { counts: {}, incidents: [] });
+      const runs = await db.query(
+        "select r.*, (select count(*) from steps s where s.run_id = r.id) as steps from runs r where r.agent_id = $1 order by r.started_at desc limit 25",
+        [agent.id],
+      );
+      const incidents = await db.query(
+        `select i.*, (select p.outcome from proposals p where p.incident_id = i.id order by p.created_at desc limit 1) as decision
+         from incidents i join runs r on r.id = i.run_id where r.agent_id = $1 order by i.created_at desc limit 25`,
+        [agent.id],
+      );
+      return ui.agentPage(await chrome(), agent, runs, incidents);
+    }),
+  );
+
   app.get("/app/incidents", (c) =>
     page(c, async () => {
       const status = c.req.query("status") ?? "all";

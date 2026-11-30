@@ -90,6 +90,10 @@ sdk/                 TypeScript SDK for agents
 
 [docs/DEPLOY.md](docs/DEPLOY.md) is the runbook that was actually executed: CLI install, login, two Sprites, service creation, connectors, verification.
 
+## What the build pack asked for, and where it stands
+
+`docs/PROOF_LEDGER.md` is the authoritative list. Summarised: every must-build item from the product spec is implemented except the Jev assessment (TypeSafe requires paid credits; the assessor interface is in place and reports `unavailable`), Box export, sign-up/onboarding and the multi-user auth provider. The safety core — deterministic policy, handler registry, verify-first, hash-bound approvals, append-only audit, Evidence Passport — is implemented and verified on the deployed Sprites. `docs/SECURITY.md` states the weaknesses rather than implying there are none.
+
 ## Limits, stated on purpose
 
 - Single-operator auth: one operator token plus per-project keys with rotation and revocation. The PRD asks for a mature auth provider with workspaces, roles and per-user approval rights; `src/api/auth.ts` is the seam for it.
