@@ -14,6 +14,7 @@ import { isReadAllowed } from "../handlers/registry.ts";
 import { handlerFromConfig, safeEndpoint, type HandlerConfigRow } from "../handlers/config.ts";
 import { listGatewayConnectors } from "../adapters/gateway.ts";
 import { simulatePolicy } from "../policy-sim.ts";
+import { audit } from "../db/audit.ts";
 import { newId } from "../domain/ids.ts";
 import * as ui from "../web/pages.ts";
 
@@ -45,6 +46,19 @@ function validateRules(rules: unknown): string | null {
     for (const v of r.high_risk_side_effects) if (!sides.includes(String(v))) return `unknown side effect: ${String(v)}`;
   }
   return null;
+}
+
+/** Safely exercise a console handler: verification only. Execute is never called here. */
+async function testHandlerVerification(db: DB, row: HandlerConfigRow, actor: string) {
+  const h = handlerFromConfig(row);
+  if (!h) return { error: "Handler URLs are not valid https endpoints." };
+  const started = Date.now();
+  const result = h.verify
+    ? await h.verify({ operation: row.operation, idempotency_key: `test-${newId("x")}`, args: {} })
+    : { state: "unknown" as const, detail: "No verification endpoint configured." };
+  const ms = Date.now() - started;
+  await audit(db, row.project_id, actor, result.state === "completed" ? "handler.verified" : "handler.verify_failed", row.id, { state: result.state, detail: result.detail, ms });
+  return { result: { ...result, ms } };
 }
 
 export function createApp(deps: AppDeps) {
@@ -153,7 +167,8 @@ export function createApp(deps: AppDeps) {
     }
     const r = await ingest(db, c.get("projectId"), body);
     if (!r.ok) return c.json({ error: r.error }, 400);
-    if (r.incident_id && !r.duplicate) void enqueue(r.incident_id);
+    // A grouped sighting does not get its own decision: the head already has one.
+    if (r.incident_id && !r.duplicate && !r.grouped_into) void enqueue(r.incident_id);
     return c.json({ ok: true, duplicate: r.duplicate, event_id: r.event_id, incident_id: r.incident_id });
   });
 
@@ -248,6 +263,12 @@ export function createApp(deps: AppDeps) {
     const r = await addHandlerRow(b);
     if (r.error) return c.json({ error: r.error }, 400);
     return c.json({ ok: true, id: r.id }, 201);
+  });
+  api.post("/handlers/:id/test", async (c) => {
+    const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
+    if (!row) return c.json({ error: "not found" }, 404);
+    const t = await testHandlerVerification(db, row, "operator");
+    return t.error ? c.json({ error: t.error }, 400) : c.json(t.result);
   });
   api.delete("/handlers/config/:id", async (c) => {
     const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
@@ -455,6 +476,16 @@ export function createApp(deps: AppDeps) {
     return c.redirect("/app/handlers");
   });
 
+  app.post("/app/handlers/:id/test", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
+    if (!row) return c.redirect("/app/handlers");
+    const t = await testHandlerVerification(db, row, "operator");
+    const configured = await db.query("select * from handler_configs where project_id = $1 order by created_at desc", [projectId]);
+    const builtins = registry.list().filter((h) => !String(h.id).startsWith("cfg:"));
+    return c.html(ui.handlersPage(await chrome(), configured, builtins, undefined, { id: row.id, ...(t as any) }));
+  });
+
   app.post("/app/handlers/:id/delete", async (c) => {
     if (!isOperator(c)) return c.redirect("/login");
     const row = await db.one<HandlerConfigRow>("select * from handler_configs where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
@@ -488,7 +519,7 @@ export function createApp(deps: AppDeps) {
       const rows = await db.query(
         `select i.*, (select p.outcome from proposals p where p.incident_id = i.id order by p.created_at desc limit 1) as decision, a.name as agent_name
          from incidents i join runs r on r.id=i.run_id join agents a on a.id=r.agent_id
-         where i.project_id = $1 and ($2::text is null or i.status = $2) order by i.created_at desc limit 200`,
+         where i.project_id = $1 and i.status <> 'grouped' and ($2::text is null or i.status = $2) order by i.created_at desc limit 200`,
         [projectId, status === "all" ? null : status],
       );
       return ui.incidentsPage(await chrome(), rows.map((i: any) => ({ ...i, operation: String(i.error_signature).split(":")[0] })), status);

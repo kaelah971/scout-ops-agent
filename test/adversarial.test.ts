@@ -222,3 +222,40 @@ test("audit: a rejected approval leaves exactly one audited rejection and no app
   const rejected = await db.query<any>("select action from audit where action = 'approval.rejected_request'");
   assert.equal(rejected.length, 1);
 });
+
+test("handler test: verification runs for real, execute is never called", async () => {
+  const realFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: any) => {
+    calls.push(String(url));
+    return new Response('{"found":true}', { status: 200 });
+  }) as typeof fetch;
+  try {
+    const a = app();
+    const created = await a.app.request("/v1/handlers/config", {
+      method: "POST",
+      headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        operation: "payments.charge",
+        side_effect: "payment",
+        idempotent: "false",
+        execute_url: "https://api.example.com/charge",
+        verify_url: "https://api.example.com/ledger",
+        verify_expect: '{"status":[200]}',
+      }),
+    });
+    const { id } = (await created.json()) as any;
+
+    const res = await a.app.request(`/v1/handlers/${id}/test`, { method: "POST", headers: { authorization: `Bearer ${ADMIN}` } });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.equal(body.state, "completed");
+    assert.ok(body.ms >= 0);
+    assert.deepEqual(calls, ["https://api.example.com/ledger"], "only the verification endpoint is contacted");
+    assert.ok(!calls.some((u) => u.includes("/charge")));
+    const auditRow = await db.one<any>("select action from audit where action = 'handler.verified'");
+    assert.ok(auditRow, "the check is audited");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

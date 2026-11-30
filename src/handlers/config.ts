@@ -11,6 +11,7 @@ import type { HandlerPayload, RecoveryHandler } from "./registry.ts";
 
 export interface HandlerConfigRow {
   id: string;
+  project_id: string;
   operation: string;
   side_effect: SideEffect;
   idempotent: boolean;

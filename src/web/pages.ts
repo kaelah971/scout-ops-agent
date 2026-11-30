@@ -56,6 +56,7 @@ p{margin:0 0 12px}
 .s-awaiting_approval{background:var(--hold);color:var(--hold-ink)}
 .s-open,.s-assessing,.s-verifying,.s-recovering{background:var(--warn);color:var(--warn-ink)}
 .s-failed,.s-recovery_failed{background:#F3D2D2;color:#6B2020}
+.s-grouped{background:var(--sunken);color:var(--muted)}
 .d-AUTO_RETRY{background:var(--ok);color:var(--ok-ink)}
 .d-VERIFY_FIRST{background:var(--warn);color:var(--warn-ink)}
 .d-REQUIRE_APPROVAL{background:var(--hold);color:var(--hold-ink)}
@@ -279,7 +280,7 @@ export function overviewPage(c: Chrome, d: { counts: Record<string, number>; inc
     .map(
       (i) => `<a class="strip" href="/app/incidents/${esc(i.id)}">
       <span class="bar ${esc(i.decision ?? "NONE")}"></span>
-      <span class="body"><b>${esc(i.operation ?? i.error_signature)}</b><span class="mono">${esc(i.decision ?? "pending")} · ${esc(String(i.status).replace(/_/g, " "))} · ${esc(i.agent_name ?? "")}</span></span>
+      <span class="body"><b>${esc(i.operation ?? i.error_signature)}${i.occurrences > 1 ? ` <span class="pill">×${i.occurrences}</span>` : ""}</b><span class="mono">${esc(i.decision ?? "pending")} · ${esc(String(i.status).replace(/_/g, " "))} · ${esc(i.agent_name ?? "")}</span></span>
       <span class="when">${when(i.created_at)}</span></a>`,
     )
     .join("");
@@ -381,7 +382,7 @@ ${rows.length ? `<div class="tablewrap" style="margin-top:26px"><table><thead><t
 export function incidentsPage(c: Chrome, incidents: any[], filter?: string) {
   const rows = incidents
     .map(
-      (i) => `<tr><td><a href="/app/incidents/${esc(i.id)}"><b>${esc(i.operation ?? i.error_signature)}</b></a><div class="mono">${esc(i.error_signature)}</div></td>
+      (i) => `<tr><td><a href="/app/incidents/${esc(i.id)}"><b>${esc(i.operation ?? i.error_signature)}</b>${i.occurrences > 1 ? ` <span class="pill">×${i.occurrences}</span>` : ""}</a><div class="mono">${esc(i.error_signature)}</div></td>
 <td>${esc(i.decision ?? "—")}</td><td>${pill(i.status)}</td><td>${esc(i.agent_name ?? "")}</td><td class="mono">${when(i.created_at)}</td></tr>`,
     )
     .join("");
@@ -447,7 +448,7 @@ export function incidentPage(c: Chrome, d: any, handlers: any[]) {
   <dt>Agent</dt><dd>${esc(i.agent_name)} · <a href="/app/runs/${esc(i.run_id)}">run ${esc(i.external_run_id)}</a></dd>
   <dt>Error</dt><dd>${esc(ev.error?.class ?? "unknown")}${ev.error?.http_status ? ` (HTTP ${ev.error.http_status})` : ""}</dd>
   <dt>Side effect</dt><dd>${esc(ev.operation?.side_effect ?? "?")} · ${ev.operation?.idempotent ? "idempotent" : "not idempotent"}</dd>
-  <dt>Opened</dt><dd class="mono">${when(i.created_at)}</dd>
+  <dt>Opened</dt><dd class="mono">${when(i.created_at)}${i.occurrences > 1 ? ` · <b>${i.occurrences} sightings</b> of the same failure${i.last_seen_at ? `, last at ${when(i.last_seen_at)}` : ""}` : ""}</dd>
   ${i.issue_url ? `<dt>Ticket</dt><dd><a href="${esc(i.issue_url)}">${esc(i.issue_url)}</a></dd>` : ""}
 </dl></div>
 
@@ -662,15 +663,36 @@ ${d.incident && d.proposal ? `<h2>Why</h2><div class="card"><ul class="plain">${
   );
 }
 
-export function handlersPage(c: Chrome, configured: any[], builtins: any[], error?: string) {
+export function handlersPage(
+  c: Chrome,
+  configured: any[],
+  builtins: any[],
+  error?: string,
+  test?: { id: string; result?: { state: string; detail: string; ms: number }; error?: string },
+) {
   const rows = configured
-    .map(
-      (h) => `<tr><td><b>${esc(h.operation)}</b><div class="mono">${esc(h.description ?? "")}</div></td>
+    .map((h) => {
+      const ex = new URL(h.execute_url);
+      const ve = h.verify_url ? new URL(h.verify_url) : null;
+      const marked = test?.id === h.id ? test : undefined;
+      const badge = marked
+        ? marked.error
+          ? `<div class="note err" style="margin-top:8px">${esc(marked.error)}</div>`
+          : marked.result
+            ? `<div class="note" style="margin-top:8px;border-left:2px solid ${marked.result.state === "completed" ? "#6fa563" : "#e2957c"}">
+                 <b>${esc(marked.result.state)}</b> · ${esc(marked.result.ms)}ms · ${esc(marked.result.detail)}
+               </div>`
+            : ""
+        : "";
+      return `<tr><td><b>${esc(h.operation)}</b><div class="mono">${esc(h.description ?? "")}</div></td>
 <td>${esc(h.side_effect)} · ${h.idempotent ? "idempotent" : "not idempotent"}</td>
-<td class="mono">${esc(new URL(h.execute_url).host)}${esc(new URL(h.execute_url).pathname)}</td>
-<td class="mono">${h.verify_url ? `${esc(new URL(h.verify_url).host)}${esc(new URL(h.verify_url).pathname)}` : "—"}</td>
-<td><form class="inline" method="post" action="/app/handlers/${esc(h.id)}/delete"><button class="btn ghost small" type="submit">Remove</button></form></td></tr>`,
-    )
+<td class="mono">${esc(h.execute_method)} ${esc(ex.host)}${esc(ex.pathname)}<div class="mono" style="opacity:.6">{operation, idempotency_key, args}</div></td>
+<td class="mono">${ve ? `${esc(ve.host)}${esc(ve.pathname)}` : "—"}</td>
+<td><div class="row">
+  <form class="inline" method="post" action="/app/handlers/${esc(h.id)}/test"><button class="btn ghost small" type="submit">Test verify</button></form>
+  <form class="inline" method="post" action="/app/handlers/${esc(h.id)}/delete"><button class="btn ghost small" type="submit">Remove</button></form>
+</div>${badge}</td></tr>`;
+    })
     .join("");
   const built = builtins
     .map(
@@ -683,7 +705,9 @@ export function handlersPage(c: Chrome, configured: any[], builtins: any[], erro
 <h1>What SCOUT is <span class="serif">allowed</span> to do.</h1>
 <p class="lede">Declare an operation's contract here and SCOUT can recover it. That declaration is what the policy trusts — not the agent's claim.</p></section>
 ${error ? `<p class="note err" style="margin-top:18px">${esc(error)}</p>` : ""}
-${configured.length ? `<div class="tablewrap" style="margin-top:22px"><table><thead><tr><th>Operation</th><th>Contract</th><th>Execute</th><th>Verify</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty" style="margin-top:22px">No console handlers yet. Add one below and SCOUT can recover your own operations.</div>`}
+${configured.length ? `<div class="tablewrap" style="margin-top:22px"><table><thead><tr><th>Operation</th><th>Contract</th><th>Execute (preview only)</th><th>Verify</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty" style="margin-top:22px">No console handlers yet. Add one below and SCOUT can recover your own operations.</div>`}
+<p class="sectionnote" style="margin-top:12px"><b>Test verify</b> calls your verification URL with a synthetic idempotency key and reports the real response. It never calls the execute URL — recovery requests are shown, not fired.</p>
+
 <h2>Add a <span class="serif">handler</span></h2>
 <div class="card"><form method="post" action="/app/handlers" class="stack">
   <div class="grid g3">
@@ -693,7 +717,7 @@ ${configured.length ? `<div class="tablewrap" style="margin-top:22px"><table><th
       <option value="message">message</option><option value="destructive">destructive</option><option value="none">none</option></select></div>
     <div><label class="f" for="idem">Idempotent</label><select id="idem" name="idempotent"><option value="false">no</option><option value="true">yes</option></select></div>
   </div>
-  <div><label class="f" for="ex">Execute URL (called to perform recovery)</label><input id="ex" type="text" name="execute_url" placeholder="https://api.example.com/recover" required autocapitalize="off" spellcheck="false"></div>
+  <div><label class="f" for="ex">Execute URL (called only after policy allows)</label><input id="ex" type="text" name="execute_url" placeholder="https://api.example.com/recover" required autocapitalize="off" spellcheck="false"></div>
   <div><label class="f" for="ve">Verify URL (leave empty if the state cannot be checked)</label><input id="ve" type="text" name="verify_url" placeholder="https://api.example.com/charges/{idempotency_key}" autocapitalize="off" spellcheck="false"></div>
   <div class="grid g2">
     <div><label class="f" for="ve2">Verification expects</label><input id="ve2" type="text" name="verify_expect" value='{"status":[200]}' autocapitalize="off" spellcheck="false"></div>
@@ -701,6 +725,7 @@ ${configured.length ? `<div class="tablewrap" style="margin-top:22px"><table><th
   </div>
   <div><button class="btn" type="submit">Add handler</button></div>
 </form></div>
+
 <h2>Built <span class="serif">in</span></h2>
 <div class="tablewrap"><table><thead><tr><th>Operation</th><th>Contract</th><th>Source</th><th>Verify</th></tr></thead><tbody>${built}</tbody></table></div>
 <p class="sectionnote" style="margin-top:14px">Only <span class="mono">https</span> to a public host. Loopback and link-local addresses are refused, and a handler with no verification endpoint can never be auto-retried.</p>`,

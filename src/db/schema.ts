@@ -96,6 +96,9 @@ create table if not exists incidents (
   error_signature text not null,
   event_id       text,
   issue_url      text,
+  group_id       text,
+  occurrences    int not null default 1,
+  last_seen_at   timestamptz,
   simulated      boolean not null default false,
   diagnosis      jsonb,
   confidence     double precision,
@@ -107,6 +110,11 @@ alter table incidents add column if not exists box_url text;
 create index if not exists incidents_recent on incidents(project_id, created_at desc);
 create index if not exists incidents_open on incidents(project_id) where status in ('open','assessing','awaiting_approval');
 create index if not exists incidents_event on incidents(project_id, event_id);
+alter table incidents add column if not exists group_id text;
+alter table incidents add column if not exists occurrences int not null default 1;
+alter table incidents add column if not exists last_seen_at timestamptz;
+-- Grouping looks up the head incident by signature inside a short window.
+create index if not exists incidents_group_lookup on incidents(project_id, error_signature, created_at desc);
 
 create table if not exists assessments (
   id                  text primary key,

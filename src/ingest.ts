@@ -8,10 +8,17 @@ import { newId } from "./domain/ids.ts";
 import { audit } from "./db/audit.ts";
 
 export type IngestResult =
-  | { ok: true; duplicate: boolean; event_id: string; incident_id?: string }
+  | { ok: true; duplicate: boolean; event_id: string; incident_id?: string; grouped_into?: string; occurrences?: number }
   | { ok: false; error: string };
 
 const TERMINAL = new Set(["completed", "failed"]);
+
+/**
+ * Alert storm control: the same operation failing the same way within this window becomes one
+ * incident with a count, not N incidents with N tickets and N notifications. The second agent
+ * still gets an answer — it polls the head incident's verdict.
+ */
+export const GROUP_WINDOW_MS = 10 * 60 * 1000;
 
 export async function ingest(db: DB, projectId: string, raw: unknown): Promise<IngestResult> {
   const parsed = parseEvent(raw);
@@ -65,17 +72,38 @@ export async function ingest(db: DB, projectId: string, raw: unknown): Promise<I
     }
 
     let incidentId: string | undefined;
+    let groupedInto: string | undefined;
+    let occurrences = 1;
     if (e.event_type === "step_failed") {
-      incidentId = newId("inc");
       const sig = `${e.operation?.name ?? "unknown"}:${e.error?.class ?? "unknown"}:${e.error?.http_status ?? e.error?.code ?? ""}`;
-      await tx.query(
-        `insert into incidents (id, project_id, run_id, failed_step_id, status, error_signature, event_id, simulated)
-         values ($1,$2,$3,$4,'open',$5,$6,$7)`,
-        [incidentId, projectId, runId, e.step_id ?? null, sig, e.event_id, !!e.simulated],
+      const since = new Date(Date.now() - GROUP_WINDOW_MS).toISOString();
+      const head = await tx.one<{ id: string; occurrences: number }>(
+        `select id, occurrences from incidents
+         where project_id = $1 and error_signature = $2 and group_id is null and created_at >= $3
+         order by created_at desc limit 1`,
+        [projectId, sig, since],
       );
+
+      incidentId = newId("inc");
+      await tx.query(
+        `insert into incidents (id, project_id, run_id, failed_step_id, status, error_signature, event_id, simulated, group_id, last_seen_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())`,
+        [incidentId, projectId, runId, e.step_id ?? null, head ? "grouped" : "open", sig, e.event_id, !!e.simulated, head?.id ?? null],
+      );
+
+      if (head) {
+        groupedInto = head.id;
+        occurrences = Number(head.occurrences ?? 1) + 1;
+        await tx.query("update incidents set occurrences = $1, last_seen_at = now(), updated_at = now() where id = $2", [occurrences, head.id]);
+        await audit(tx, projectId, "scout", "incident.grouped", incidentId, { head: head.id, occurrences, signature: sig });
+        // The new incident is a sighting, not a new decision. Its own record stays; the
+        // pipeline runs for the head only, so tickets and alerts stay at one.
+        return { ok: true as const, duplicate: false, event_id: e.event_id, incident_id: head.id, grouped_into: head.id, occurrences };
+      }
+
       await audit(tx, projectId, "scout", "incident.created", incidentId, { event_id: e.event_id, signature: sig });
     }
-    return { ok: true as const, duplicate: false, event_id: e.event_id, incident_id: incidentId };
+    return { ok: true as const, duplicate: false, event_id: e.event_id, incident_id: incidentId, occurrences };
   });
 }
 
