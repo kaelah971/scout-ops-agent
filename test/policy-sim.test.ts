@@ -132,3 +132,19 @@ test("simulate: an incident whose handler is gone is skipped and counted", async
   assert.equal(sim.evaluated, 0);
   assert.equal(sim.skipped_missing_handler, 1);
 });
+
+test("simulate: an escalation after verification is not reported as a rule change", async () => {
+  const inc = await seed({
+    eventId: "e6",
+    operation: { name: "http.read", idempotent: true, side_effect: "read" },
+    error: { class: "http_5xx", http_status: 503 },
+    outcome: "AUTO_RETRY",
+  });
+  // The pipeline escalated later; the engine's first-pass decision is still AUTO_RETRY.
+  await db.query(
+    "insert into proposals (id, incident_id, outcome, risk, payload, payload_hash, policy_version, status, created_at) values ($1,$2,'REQUIRE_APPROVAL','low','{}'::jsonb,'h2','2026-11-29.1','awaiting_approval', now() + interval '1 minute')",
+    [newId("prop"), inc],
+  );
+  const sim = await simulatePolicy(db, registry, {});
+  assert.equal(sim.changed, 0, "escalation must not be mistaken for a policy difference");
+});

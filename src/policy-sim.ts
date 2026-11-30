@@ -39,7 +39,7 @@ export async function simulatePolicy(
 
   const rows = await db.query<any>(
     `select i.id, i.error_signature, i.project_id, i.status,
-            (select p.outcome from proposals p where p.incident_id = i.id order by p.created_at desc limit 1) as recorded,
+            (select p.outcome from proposals p where p.incident_id = i.id order by p.created_at asc limit 1) as recorded,
             (select a.status from assessments a where a.incident_id = i.id order by a.created_at desc limit 1) as a_status,
             (select a.answers from assessments a where a.incident_id = i.id order by a.created_at desc limit 1) as a_answers,
             (select a.confidence from assessments a where a.incident_id = i.id order by a.created_at desc limit 1) as a_conf,
@@ -95,6 +95,9 @@ export async function simulatePolicy(
     evaluated++;
     distribution[decision.outcome] = (distribution[decision.outcome] ?? 0) + 1;
 
+    // Compare with the FIRST proposal: that is the policy's initial decision, which is what
+    // evaluate() reproduces. Later proposals are escalations caused by verification or a
+    // spent retry budget, and counting those as "changed" would be a false positive.
     const recorded = (row.recorded ?? null) as Outcome | null;
     const direction = recorded === null ? "same" : RANK[decision.outcome] > RANK[recorded] ? "stricter" : RANK[decision.outcome] < RANK[recorded] ? "looser" : "same";
     if (direction === "looser") looser++;
