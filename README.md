@@ -44,7 +44,7 @@ Three are live on the deployed build, all free, all reached from inside the Spri
 OpenRouter is provisioned but unfunded (Fly ships the managed connector with zero prepaid credits), so the assessment reports `unavailable` rather than a guess. TypeSafe requires paid credits. Neither is faked.
 ## Change a rule without guessing
 
-The policy is a pure function, so a proposed rule set can be replayed against every incident on record: , or the form on . It reports how many decisions would change, in which direction, and why — and skips incidents whose handler no longer exists rather than assuming a contract.
+The policy is a pure function, so a proposed rule set can be replayed against every incident on record: `POST /v1/policy/simulate {"rules":{…}}`, or the form on `/app/policies`. It reports how many decisions would change, in which direction, and why — and skips incidents whose handler no longer exists rather than assuming a contract.
 
 ## Try it without an account
 
