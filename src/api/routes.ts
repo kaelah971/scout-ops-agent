@@ -401,6 +401,7 @@ export function createApp(deps: AppDeps) {
         slack: adapters.notifier.configured() ? "alerts" : "",
         slack_bot: adapters.notifier.configured() ? "alerts" : "",
         openrouter: adapters.assessor.configured() ? "assessment" : "",
+        box: adapters.vault.configured() ? "evidence export" : "",
       };
       return ui.connectorsPage(
         await chrome(),
