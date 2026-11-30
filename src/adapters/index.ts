@@ -5,6 +5,7 @@ import { QUESTION_SET_VERSION, type Assessor, type MemoryStore, type SpriteRunti
 import { JevAssessor, OpenRouterAssessor, PineconeMemory, FlySprite } from "./real.ts";
 import { GitHubIssues, NoIssueSink, type IssueSink } from "./github.ts";
 import { SlackNotifier, NoNotifier, type Notifier } from "./notify.ts";
+import { BoxVault, NoVault, type Vault } from "./box.ts";
 
 export { QUESTION_SET_VERSION };
 
@@ -66,6 +67,7 @@ export interface Adapters {
   sprite: SpriteRuntime;
   issues: IssueSink;
   notifier: Notifier;
+  vault: Vault;
 }
 
 export function adaptersFromEnv(env: Record<string, string | undefined> = process.env): Adapters {
@@ -99,5 +101,10 @@ export function adaptersFromEnv(env: Record<string, string | undefined> = proces
       ? new SlackNotifier({ base: env.SLACK_CONNECTOR_URL, channel: env.SLACK_CHANNEL })
       : new NoNotifier("Slack is not configured (set SLACK_CONNECTOR_URL and SLACK_CHANNEL).");
 
-  return { assessor, memory, sprite, issues, notifier };
+  const vault: Vault =
+    env.BOX_CONNECTOR_URL
+      ? new BoxVault({ base: env.BOX_CONNECTOR_URL, folderId: env.BOX_FOLDER_ID })
+      : new NoVault("Box is not configured (set BOX_CONNECTOR_URL).");
+
+  return { assessor, memory, sprite, issues, notifier, vault };
 }

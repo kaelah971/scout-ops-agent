@@ -53,7 +53,7 @@ form.inline{display:inline}
 .empty{color:var(--soft);border:1px dashed var(--line);border-radius:4px;padding:18px;text-align:center}
 `;
 
-const INTEGRATION_LABEL: Record<string, string> = { assessor: "assessment", memory: "Pinecone memory", sprite: "Sprite actions", issues: "GitHub tickets", notifier: "Slack alerts" };
+const INTEGRATION_LABEL: Record<string, string> = { assessor: "assessment", memory: "Pinecone memory", sprite: "Sprite actions", issues: "GitHub tickets", notifier: "Slack alerts", vault: "Box export" };
 
 export interface Chrome {
   email: string;

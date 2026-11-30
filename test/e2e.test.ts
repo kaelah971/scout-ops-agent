@@ -35,7 +35,7 @@ function fakeIssues(): IssueSink {
 }
 
 function adapters(): Adapters {
-  return { assessor: new UnavailableAssessor("none", "not configured in tests"), memory, sprite: new UnavailableSprite("no sprite in tests"), issues: fakeIssues(), notifier: { name: "none", configured: () => false, send: async () => ({ ok: false }) } };
+  return { assessor: new UnavailableAssessor("none", "not configured in tests"), memory, sprite: new UnavailableSprite("no sprite in tests"), issues: fakeIssues(), notifier: { name: "none", configured: () => false, send: async () => ({ ok: false }) }, vault: { name: "none", configured: () => false, upload: async () => ({ ok: false }) } };
 }
 
 async function setup() {
@@ -427,6 +427,36 @@ test("slack: a decision that needs a human is announced once, through the connec
     assert.match(slack[0].body.text, /http\.read/);
     const auditRow = await db.one<any>("select action from audit where action = 'notify.sent'");
     assert.ok(auditRow, "delivery is audited");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("box: the Evidence Passport is filed once the incident settles", async () => {
+  const realFetch = globalThis.fetch;
+  const uploads: Array<{ name: string; content: string }> = [];
+  globalThis.fetch = (async () => new Response("ok", { status: 200 })) as typeof fetch;
+  try {
+    const ads = {
+      ...adapters(),
+      vault: {
+        name: "box",
+        configured: () => true,
+        async upload(input: { name: string; content: string }) {
+          uploads.push(input);
+          return { ok: true, id: "file_1" };
+        },
+      },
+    };
+    const a = createApp({ db, registry: handlers, adapters: ads, adminToken: ADMIN, projectId, sleep: async () => {}, backoffBaseMs: 1 });
+    const r = await failStep(a.app, { name: "http.read", idempotent: true, side_effect: "read" }, { class: "permission", http_status: 403 });
+    await a.idle();
+    assert.equal(uploads.length, 1, "one passport per incident");
+    assert.match(uploads[0].name, /^scout-evidence-inc_.*\.md$/);
+    assert.match(uploads[0].content, /# Evidence Passport/);
+    assert.match(uploads[0].content, /Limitations/);
+    const auditRow = await db.one<any>("select action from audit where action = 'box.exported'");
+    assert.ok(auditRow, "export is audited");
   } finally {
     globalThis.fetch = realFetch;
   }

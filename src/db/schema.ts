@@ -102,6 +102,8 @@ create table if not exists incidents (
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now()
 );
+alter table incidents add column if not exists box_url text;
+
 create index if not exists incidents_recent on incidents(project_id, created_at desc);
 create index if not exists incidents_open on incidents(project_id) where status in ('open','assessing','awaiting_approval');
 create index if not exists incidents_event on incidents(project_id, event_id);

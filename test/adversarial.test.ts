@@ -28,6 +28,7 @@ function adapters(): Adapters {
     sprite: new UnavailableSprite("off"),
     issues: { name: "none", configured: () => false, file: async () => ({ ok: false }) },
     notifier: { name: "none", configured: () => false, send: async () => ({ ok: false }) },
+    vault: { name: "none", configured: () => false, upload: async () => ({ ok: false }) },
   };
 }
 

@@ -190,6 +190,18 @@ export async function processIncident(deps: PipelineDeps, incidentId: string): P
       break;
   }
   await remember(deps, incidentId, ctx);
+  await exportToVault(deps, projectId, incidentId);
+}
+
+/** File the Evidence Passport where the team keeps documents. Best-effort and audited. */
+async function exportToVault(deps: PipelineDeps, projectId: string, incidentId: string) {
+  const vault = deps.adapters.vault;
+  if (!vault?.configured()) return;
+  const { incidentDetail, passportMarkdown } = await import("./evidence.ts");
+  const d = await incidentDetail(deps.db, projectId, incidentId);
+  if (!d) return;
+  const r = await vault.upload({ name: `scout-evidence-${incidentId}.md`, content: passportMarkdown(d) });
+  await audit(deps.db, projectId, "scout", r.ok ? "box.exported" : "box.failed", incidentId, { id: r.id, note: r.note });
 }
 
 async function createProposal(db: DB, incidentId: string, handler: RecoveryHandler | null, d: Decision | Decision & { outcome: string }, payload: HandlerPayload) {
