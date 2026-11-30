@@ -13,6 +13,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { isReadAllowed } from "../handlers/registry.ts";
 import { handlerFromConfig, safeEndpoint, type HandlerConfigRow } from "../handlers/config.ts";
 import { listGatewayConnectors } from "../adapters/gateway.ts";
+import { simulatePolicy } from "../policy-sim.ts";
 import { newId } from "../domain/ids.ts";
 import * as ui from "../web/pages.ts";
 
@@ -28,6 +29,23 @@ export interface AppDeps {
 }
 
 type Vars = { projectId: string };
+
+/** Rules arrive from an operator, so validate rather than trust. */
+function validateRules(rules: unknown): string | null {
+  if (rules === undefined) return null;
+  if (typeof rules !== "object" || rules === null || Array.isArray(rules)) return "rules must be an object";
+  const r = rules as Record<string, unknown>;
+  const sides = ["none", "read", "write", "payment", "message", "destructive"];
+  if (r.max_auto_retries !== undefined && (typeof r.max_auto_retries !== "number" || r.max_auto_retries < 0 || r.max_auto_retries > 10))
+    return "max_auto_retries must be a number between 0 and 10";
+  if (r.min_confidence_for_auto !== undefined && (typeof r.min_confidence_for_auto !== "number" || r.min_confidence_for_auto < 0 || r.min_confidence_for_auto > 1))
+    return "min_confidence_for_auto must be between 0 and 1";
+  if (r.high_risk_side_effects !== undefined) {
+    if (!Array.isArray(r.high_risk_side_effects)) return "high_risk_side_effects must be an array";
+    for (const v of r.high_risk_side_effects) if (!sides.includes(String(v))) return `unknown side effect: ${String(v)}`;
+  }
+  return null;
+}
 
 export function createApp(deps: AppDeps) {
   const { db, registry, adapters, adminToken, projectId } = deps;
@@ -237,6 +255,12 @@ export function createApp(deps: AppDeps) {
     await db.query("delete from handler_configs where id = $1", [row.id]);
     if (registry.forOperation(row.operation)?.contract.id === `cfg:${row.id}`) registry.remove(row.operation);
     return c.json({ ok: true });
+  });
+  api.post("/policy/simulate", async (c) => {
+    const b = (await c.req.json().catch(() => ({}))) as { rules?: Record<string, unknown>; limit?: number };
+    const bad = validateRules(b.rules);
+    if (bad) return c.json({ error: bad }, 400);
+    return c.json(await simulatePolicy(db, registry, { rules: b.rules as any, limit: b.limit }));
   });
   api.get("/policies", (c) => c.json({ version: POLICY_VERSION, rules: DEFAULT_RULES, approval_ttl_ms: APPROVAL_TTL_MS }));
   api.get("/integrations", (c) => c.json(integrations()));
@@ -504,7 +528,25 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
-  app.get("/app/policies", (c) => page(c, async () => ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list())));
+  app.get("/app/policies", (c) =>
+    page(c, async () => ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list(), undefined, JSON.stringify(DEFAULT_RULES, null, 2))),
+  );
+
+  app.post("/app/policies/simulate", async (c) => {
+    if (!isOperator(c)) return c.redirect("/login");
+    const form = await c.req.parseBody();
+    const draft = String(form.rules ?? "");
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(draft);
+    } catch {
+      return c.html(ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list(), { error: "That is not valid JSON." }, draft), 400);
+    }
+    const bad = validateRules(parsed);
+    if (bad) return c.html(ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list(), { error: bad }, draft), 400);
+    const sim = await simulatePolicy(db, registry, { rules: parsed as any });
+    return c.html(ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list(), { result: sim }, draft));
+  });
 
   app.get("/app/keys", (c) =>
     page(c, async () => ui.keysPage(await chrome(), await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id=$1 order by created_at desc", [projectId]))),

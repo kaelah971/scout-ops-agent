@@ -42,6 +42,10 @@ Three are live on the deployed build, all free, all reached from inside the Spri
 | **Neon** | Postgres for the system of record | OAuth provisions the project; the runtime connects with `DATABASE_URL`, which does contain the database password — Postgres speaks its own protocol, so the gateway cannot broker it |
 
 OpenRouter is provisioned but unfunded (Fly ships the managed connector with zero prepaid credits), so the assessment reports `unavailable` rather than a guess. TypeSafe requires paid credits. Neither is faked.
+## Change a rule without guessing
+
+The policy is a pure function, so a proposed rule set can be replayed against every incident on record: , or the form on . It reports how many decisions would change, in which direction, and why — and skips incidents whose handler no longer exists rather than assuming a contract.
+
 ## Try it without an account
 
 `https://scout-b65pu.sprites.app/start` — pick an endpoint or paste one. SCOUT performs a **real** HTTPS request, records the run, and when it fails, shows the decision on a page scoped to that run by a signed link. Twelve checks an hour per IP; no token, no signup.

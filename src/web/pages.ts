@@ -494,19 +494,69 @@ function approvalForm(incidentId: string, proposal: any) {
 </div>`;
 }
 
-export function policiesPage(c: Chrome, rules: any, version: string, handlers: any[]) {
+export function policiesPage(
+  c: Chrome,
+  rules: any,
+  version: string,
+  handlers: any[],
+  sim?: { result?: any; error?: string },
+  draft?: string,
+) {
   const rows = handlers
     .map(
       (h) => `<tr><td><b>${esc(h.operation)}</b><div class="mono">${esc(h.id)}</div></td><td>${esc(h.side_effect)}</td>
 <td>${h.idempotent ? "yes" : "no"}</td><td>${h.can_verify ? "yes" : "no"}</td><td class="mono">${esc(h.timeout_ms)}ms</td></tr>`,
     )
     .join("");
+
+  const r = sim?.result;
+  const summary = r
+    ? `<div class="grid g4" style="margin:18px 0 0">
+        <div class="stat"><b>${r.evaluated}</b><span>replayed</span></div>
+        <div class="stat"><b>${r.changed}</b><span>would change</span></div>
+        <div class="stat"><b>${r.looser}</b><span>looser</span></div>
+        <div class="stat"><b>${r.stricter}</b><span>stricter</span></div>
+      </div>
+      ${r.skipped_missing_handler ? `<p class="sectionnote" style="margin-top:12px">${r.skipped_missing_handler} incident(s) skipped: their handler is no longer registered, so the contract the policy would read is unknown.</p>` : ""}`
+    : "";
+
+  const changeRows = (r?.changes ?? [])
+    .map(
+      (x: any) => `<tr><td><b>${esc(x.operation)}</b><div class="mono">${esc(x.record)}</div></td>
+<td>${esc(x.recorded ?? "—")} → <b>${esc(x.simulated)}</b></td>
+<td><span class="pill ${x.direction === "looser" ? "s-failed" : "s-recovered"}">${esc(x.direction)}</span></td>
+<td class="sectionnote" style="margin:0">${esc(x.why)}</td></tr>`,
+    )
+    .join("");
+
+  const resultBlock = r
+    ? `${summary}
+      <h2>What would change</h2>
+      ${r.changed ? `<div class="tablewrap"><table><thead><tr><th>Operation</th><th>Recorded → simulated</th><th>Direction</th><th>Why</th></tr></thead><tbody>${changeRows}</tbody></table></div>`
+        : `<div class="empty">Nothing would change. This rule set reproduces every recorded decision.</div>`}`
+    : "";
+
   return shell(
     "Policy",
     `<section class="hero" style="padding-top:34px"><span class="kicker">Rules · version ${esc(version)}</span>
 <h1>Deterministic, <span class="serif">hand-written</span>.</h1>
 <p class="lede">A model, a memory hit or an error message can make this engine more cautious. None of them can authorise an action.</p></section>
-<div class="card" style="margin-top:24px"><pre>${esc(JSON.stringify(rules, null, 2))}</pre></div>
+
+<h2>Simulate a change</h2>
+<p class="sectionnote">The policy is a pure function, so a proposed rule set can be replayed against every incident on record. This is the difference between editing rules and guessing at them.</p>
+<div class="card">
+  <form method="post" action="/app/policies/simulate" class="stack">
+    <div><label class="f" for="rules">Rules (JSON)</label>
+    <textarea id="rules" name="rules" spellcheck="false" style="width:100%;min-height:190px;padding:14px;border-radius:14px;border:0;background:#fff;color:var(--ink);font:12.5px/1.7 var(--mono);box-shadow:inset 0 0 0 1px var(--line)">${esc(draft ?? JSON.stringify(rules, null, 2))}</textarea></div>
+    <div><button class="btn" type="submit">Replay against history</button></div>
+  </form>
+  ${sim?.error ? `<p class="note err" style="margin-top:14px">${esc(sim.error)}</p>` : ""}
+</div>
+${resultBlock}
+
+<h2>Current rules</h2>
+<div class="card"><pre>${esc(JSON.stringify(rules, null, 2))}</pre></div>
+
 <h2>Registered handlers</h2>
 <p class="sectionnote">Only these can execute. An operation without one fails closed.</p>
 <div class="tablewrap"><table><thead><tr><th>Operation</th><th>Side effect</th><th>Idempotent</th><th>Can verify</th><th>Timeout</th></tr></thead><tbody>${rows}</tbody></table></div>`,
