@@ -87,7 +87,10 @@ export async function simulatePolicy(
       operation: { name: op.name, idempotent: !!op.idempotent, side_effect: op.side_effect ?? "write" },
       error: { class: event.error?.class ?? "unknown", http_status: event.error?.http_status },
       handler: handler.contract,
-      attempts_so_far: Number(row.executes ?? 0),
+      // A replay reconstructs the FIRST decision, when no attempt had run yet. Using the
+      // current attempt count would make every incident whose retries already happened look
+      // like it had exhausted its budget, which is a false positive.
+      attempts_so_far: 0,
       assessment,
       rules: opts.rules,
     });

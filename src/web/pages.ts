@@ -543,7 +543,7 @@ export function policiesPage(
 <p class="lede">A model, a memory hit or an error message can make this engine more cautious. None of them can authorise an action.</p></section>
 
 <h2>Simulate a change</h2>
-<p class="sectionnote">The policy is a pure function, so a proposed rule set can be replayed against every incident on record. Each incident is compared with the policy's <b>initial</b> decision — later proposals are escalations, not rule outcomes. This is the difference between editing rules and guessing at them.</p>
+<p class="sectionnote">The policy is a pure function, so a proposed rule set can be replayed against every incident on record. Each incident is replayed as a <b>first decision</b> — no attempts spent, compared with the policy's initial verdict. Later proposals are escalations, not rule outcomes. This is the difference between editing rules and guessing at them.</p>
 <div class="card">
   <form method="post" action="/app/policies/simulate" class="stack">
     <div><label class="f" for="rules">Rules (JSON)</label>
