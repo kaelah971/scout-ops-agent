@@ -210,6 +210,8 @@ SCOUT_ADMIN_TOKEN=dev-token SCOUT_PROJECT_KEY=sk_dev_key npm start
 SCOUT_URL=http://localhost:8080 SCOUT_PROJECT_KEY=sk_dev_key node examples/live-agent.ts
 ```
 
+The SDK is **one file with no dependencies** (`sdk/index.ts`) — copy it into your project. If you'd rather not, post events over HTTP, or point an existing OpenTelemetry exporter at `/v1/otlp`.
+
 That second command makes real HTTPS calls to `api.github.com` and `httpbin.org`: a real 403 must block with no attempts, a real 503 is retried for real and then escalated.
 
 ## Where things live

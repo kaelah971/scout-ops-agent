@@ -335,19 +335,24 @@ export function agentsPage(c: Chrome, agents: any[], baseUrl: string) {
 ${agents.length ? `<div class="tablewrap" style="margin-top:26px"><table><thead><tr><th>Agent</th><th>Runtime</th><th>Status</th><th>Last seen</th><th>Activity</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty" style="margin-top:26px">No agents yet.</div>`}
 <h2>Connect <span class="serif">one</span></h2>
 <p class="sectionnote">Create a key under <a href="/app/keys">Keys</a>. The hash is stored; the plaintext is shown once.</p>
-<div class="card"><pre>npm i scout-sdk
-
-import { Scout } from "scout-sdk";
+<div class="card"><pre>// The SDK is one file with no dependencies: copy sdk/index.ts into your project,
+// or import it straight from a checkout.
+import { Scout } from "./scout/sdk/index.ts";
 
 const scout = new Scout({
-  baseUrl: "${esc(baseUrl)}",
+  baseUrl: "${baseUrl}",
   projectKey: process.env.SCOUT_PROJECT_KEY!,
   agentId: "my-agent",
   runtime: { type: "local" },
 });
 
 const run = scout.startRun();
-await run.step("charge", { name: "payments.charge", side_effect: "payment", idempotent: false }, () => charge());</pre></div>`,
+await run.step("charge", { name: "payments.charge", side_effect: "payment", idempotent: false, idempotency_key: orderId }, () => charge(orderId));
+
+// Or skip the SDK entirely — one POST:
+// curl -X POST ${baseUrl}/v1/events -H "authorization: Bearer $KEY" -H "content-type: application/json" -d '{...}'
+
+// Already emitting OpenTelemetry? Point the exporter at ${baseUrl}/v1/otlp</pre></div>`,
     c,
   );
 }
