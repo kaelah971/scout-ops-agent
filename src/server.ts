@@ -74,6 +74,8 @@ const { app } = createApp({
   adminToken: need("SCOUT_ADMIN_TOKEN"),
   projectId: project.id,
   publicUrl,
+  // Anyone can read the console unless SCOUT_GUEST_CONSOLE=0. Changes always need a signed-in person.
+  guestConsole: process.env.SCOUT_GUEST_CONSOLE !== "0",
   // With a dedicated worker, the API must not process incidents itself.
   queueInProcess: role === "all",
 });
