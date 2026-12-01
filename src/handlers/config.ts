@@ -101,6 +101,21 @@ export function handlerFromConfig(row: HandlerConfigRow): RecoveryHandler | null
   };
 }
 
+/** One console handler for an operation, read fresh — the worker is a different process. */
+export async function configuredHandlerFor(db: DB, projectId: string, operation: string): Promise<RecoveryHandler | null> {
+  const row = await db.one<HandlerConfigRow & { id: string }>(
+    "select * from handler_configs where project_id = $1 and operation = $2 and disabled = false limit 1",
+    [projectId, operation],
+  );
+  return row ? handlerFromConfig(row) : null;
+}
+
+export async function configuredHandlerById(db: DB, projectId: string, id: string): Promise<RecoveryHandler | null> {
+  const rowId = id.startsWith("cfg:") ? id.slice(4) : id;
+  const row = await db.one<HandlerConfigRow & { id: string }>("select * from handler_configs where id = $1 and project_id = $2 and disabled = false", [rowId, projectId]);
+  return row ? handlerFromConfig(row) : null;
+}
+
 export async function configuredHandlers(db: DB, projectId: string): Promise<RecoveryHandler[]> {
   const rows = await db.query<HandlerConfigRow & { id: string }>(
     "select * from handler_configs where project_id = $1 and disabled = false order by created_at",

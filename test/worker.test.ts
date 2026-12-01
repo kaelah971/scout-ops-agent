@@ -105,3 +105,35 @@ test("worker: a missed notification still times out and polls again", async () =
   const how = await wake.wait(60);
   assert.equal(how, "timeout");
 });
+
+test("worker: a handler declared after the worker started is picked up", async () => {
+  const api = createApp({ db, registry, adapters: adapters(), adminToken: ADMIN, projectId, queueInProcess: false });
+  // Declared through the API, exactly like the console does — the worker never reloads its registry.
+  const created = await api.app.request("/v1/handlers/config", {
+    method: "POST",
+    headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      operation: "crm.update_contact",
+      side_effect: "write",
+      idempotent: "true",
+      execute_url: "https://httpbin.org/status/200",
+      verify_url: "https://httpbin.org/status/200",
+      verify_expect: '{"status":[200]}',
+    }),
+  });
+  assert.equal(created.status, 201);
+
+  await api.app.request("/v1/events", { method: "POST", headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" }, body: JSON.stringify(failEvent("r-late")) });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("ok", { status: 200 })) as typeof fetch;
+  try {
+    await runWorker({ db, deps: { db, registry, adapters: adapters() }, projectId, once: true, onLog: () => {} });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // 403 → BLOCK regardless; the point is the handler was found, so the incident is not
+  // "no registered handler". Check the proposal names the configured handler.
+  const prop = await db.one<any>("select handler_id, outcome from proposals order by created_at desc limit 1");
+  assert.equal(prop.outcome, "BLOCK");
+  assert.ok(prop.handler_id?.startsWith("cfg:"), `expected the console handler, got ${prop.handler_id}`);
+});

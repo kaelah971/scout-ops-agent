@@ -12,6 +12,7 @@ import { audit } from "./db/audit.ts";
 import { evaluate, backoffMs, classifyError, DEFAULT_RULES, POLICY_VERSION, type Decision, type PolicyRules } from "./policy.ts";
 import { activePolicy } from "./policy-store.ts";
 import type { HandlerRegistry, HandlerPayload, RecoveryHandler } from "./handlers/registry.ts";
+import { configuredHandlerFor, configuredHandlerById } from "./handlers/config.ts";
 import type { Adapters } from "./adapters/index.ts";
 import type { IncidentContext } from "./adapters/types.ts";
 import { redactString } from "./redact.ts";
@@ -181,7 +182,9 @@ export async function processIncident(deps: PipelineDeps, incidentId: string, op
   }
 
   // 3. Deterministic policy. The handler's contract decides the risk, not the agent's claim.
-  const handler = registry.forOperation(ctx.operation.name);
+  // Console handlers live in the database, and the worker is a separate process: read the
+  // declaration fresh rather than relying on what this process loaded at boot.
+  const handler = (await configuredHandlerFor(db, projectId, ctx.operation.name)) ?? registry.forOperation(ctx.operation.name);
   const payload: HandlerPayload = {
     operation: ctx.operation.name,
     idempotency_key: event.operation?.idempotency_key,
@@ -463,7 +466,9 @@ export async function decideApproval(
     return { ok: true, status: "rejected" };
   }
 
-  const h = p.handler_id ? registry.byId(p.handler_id) : null;
+  const h = p.handler_id
+    ? (p.handler_id.startsWith("cfg:") ? await configuredHandlerById(db, inc.project_id, p.handler_id) : registry.byId(p.handler_id))
+    : null;
   if (!h) return reject(409, "no registered handler for this proposal; nothing to execute");
   const payload = asJson<{ payload: HandlerPayload }>(p.payload).payload;
 
