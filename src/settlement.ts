@@ -126,7 +126,13 @@ async function raiseSettlementIncident(
 ) {
   const { db } = deps;
   const policy = await activePolicy(db, row.project_id);
-  const step = await db.one<any>("select run_id from steps where run_id = $1 and external_step_id = $2", [row.run_id, row.step_id]);
+  // Settlements carry the agent's run id; incidents and steps are keyed by the internal one.
+  const run = await db.one<{ id: string }>("select id from runs where project_id = $1 and external_run_id = $2", [row.project_id, row.run_id]);
+  if (!run) {
+    await audit(db, row.project_id, "scout", "settlement.no_run", row.id, { run: row.run_id });
+    return undefined;
+  }
+  const step = await db.one<any>("select run_id from steps where run_id = $1 and external_step_id = $2", [run.id, row.step_id]);
   const incidentId = newId("inc");
   const signature = `settle:${row.operation}:${kind}`;
   const facts =
@@ -143,7 +149,7 @@ async function raiseSettlementIncident(
   await db.query(
     `insert into incidents (id, project_id, run_id, failed_step_id, status, severity, error_signature, simulated, last_seen_at, diagnosis)
      values ($1,$2,$3,$4,$5,'high',$6,false,now(),$7)`,
-    [incidentId, row.project_id, row.run_id, row.step_id, kind === "duplicate" ? "blocked" : "awaiting_approval", signature, JSON.stringify({ error_class: kind, observed_facts: facts, hypotheses: [] })],
+    [incidentId, row.project_id, run.id, row.step_id, kind === "duplicate" ? "blocked" : "awaiting_approval", signature, JSON.stringify({ error_class: kind, observed_facts: facts, hypotheses: [] })],
   );
 
   const bound = { incident_id: incidentId, handler_id: handler.contract.id, outcome: kind === "duplicate" ? "BLOCK" : "REQUIRE_APPROVAL", payload: {}, policy_version: policy.version };

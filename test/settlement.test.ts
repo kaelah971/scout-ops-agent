@@ -36,7 +36,7 @@ async function seedRun() {
     projectId,
     run!.id,
   ]);
-  return run!.id;
+  return "run-1";
 }
 
 function payHandler(verify: () => Promise<{ state: "completed" | "not_completed" | "unknown"; detail: string; observed_count?: number }>, expectCount = 1) {
