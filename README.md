@@ -6,9 +6,22 @@ Nothing in the error message told it not to. That's not a rare bug; it's the def
 
 **SCOUT sits next to your agent and handles the moment after something fails.** It records what happened, decides whether trying again is safe, and only acts if the answer is yes. Then it keeps the receipt.
 
-Live: **https://scout-b65pu.sprites.app** — the sandbox at [/start](https://scout-b65pu.sprites.app/start) needs no account: paste a URL, watch it decide.
+Live: **https://scout-b65pu.sprites.app**
+
+**Try it in 30 seconds:** open [/start](https://scout-b65pu.sprites.app/start), press *"A permission failure"*, and read the verdict. No account, no token — it makes a real request and shows you the decision.
 
 ---
+
+
+## By the numbers
+
+| | |
+|---|---|
+| **156** tests, all passing | policy matrix, adversarial cases, settlement, retention, roles, worker |
+| **4** partner integrations live | Pinecone, GitHub, Neon, Box — plus the Sprites API itself, all through the connector gateway |
+| **22** tickets filed | by the running service, not by hand |
+| **5** real bugs found by running it | listed at the bottom, because they matter more than the feature list |
+| **0** invented results | an unavailable provider says `unavailable`; nothing is filled in |
 
 ## What it refuses to do
 
@@ -48,14 +61,73 @@ A model answer, a memory hit, a log line or an error message can make that decis
 
 ---
 
+
+---
+
+## Why Fly
+
+The product could be described without mentioning Fly. It couldn't be *built* this way without it.
+
+**Every agent gets its own computer, not a shared container.** A Sprite is a hardware-isolated Linux VM with a filesystem that survives. That matters because SCOUT's job is to repair a *machine* — so "snapshot the filesystem" and "run this command over there" are primitives, not things we built.
+
+**Checkpointing is one call.** Before an approved destructive action, SCOUT takes a checkpoint of the target Sprite, runs one fixed command, and reads back to verify. On a normal VM that's LVM or EBS snapshots plus orchestration plus a rollback story. Here it's `createCheckpoint`, and the checkpoint is visible in `sprite checkpoint list` afterwards — ours is `v9`, labelled with the reason it was taken.
+
+**Idle costs nothing and waking is fast.** A Sprite sleeps when nothing is using it and wakes on a request. The console, the API and the worker are all just services on Sprites, so the whole product has no idle bill and no server to patch.
+
+**Services supervise themselves.** `sprite-env services create … --http-port 8080` means the runtime restarts the process after a crash or a cold boot. The agent that repairs other agents is itself supervised, which felt like the right place to draw the line.
+
+**Credentials don't enter the machine.** The connector gateway attaches the provider credential per call and checks a policy about *which* Sprites may use it. That's why there is no Pinecone, GitHub or Box key inside the Sprite — the same property a security reviewer would otherwise have to take on trust.
+
+**Two machines, not two processes.** SCOUT runs on `scout`; the agent it watches runs on `scout-target`. The thing doing the repair is never the thing being repaired. On one box that's a comment in a design doc; here it's two VMs.
+
 ## What is running right now
 
 - Two Fly Sprites: `scout` (the product) and `scout-target` (the agent being watched).
 - Postgres on Neon as the system of record; append-only audit enforced by a database trigger.
 - An API process and a worker process. The API writes incidents and returns; the worker claims and decides them, woken by `LISTEN/NOTIFY`.
-- Connectors through the Sprites gateway, so no provider key lives inside the Sprite: **Pinecone** (incident memory), **GitHub** (tickets), **Box** (evidence passports), **Neon** (database). Slack is built but has no workspace, so it reports `off`.
+- Connectors through the Sprites gateway, so no provider key lives inside the Sprite — the table below lists every one, including the ones that are not connected.
 
 ---
+
+
+## The integrations, and why each one
+
+Four partner integrations are live, plus the Sprites API itself. Each is reached from inside the Sprite through the connector gateway, so the credential is attached per call and never stored in the machine. The last three rows are honest about being off.
+
+| Integration | What it does in the flow | Why this one | If it were missing |
+|---|---|---|---|
+| **Pinecone** | recalls similar past incidents before the decision, and writes the outcome back | a retry decision is better with history — "this exact 503 recovered twice last week" | decision falls back to current evidence only; recorded as `unavailable`, never invented |
+| **GitHub** | files one issue per incident that needs a human, with the decision and a passport link | it's where a small team already looks, and the issue is an audit trail outside our database | ticket step is skipped; the incident is still in the console |
+| **Box** | files the Evidence Passport as a Markdown file | evidence has to leave the system to be useful — to a customer, an auditor, or a future you | passport is still downloadable from the console as `.md` and JSON |
+| **Neon** | Postgres: incidents, approvals, audit, policy versions | the record must outlive the machine, and the append-only audit is enforced by a database trigger | falls back to embedded Postgres (PGlite) on the Sprite disk, single node |
+| **Sprites API** | `exec` and `checkpoint` on the watched machine | it's the only integration that gives SCOUT hands | SCOUT can still decide and verify, but cannot act on the machine |
+| **OpenRouter** | asks a model the fixed question set, as advice only | an extra signal that can only make the decision more cautious | provisioned but unfunded (0 credits) → `unavailable` |
+| **TypeSafe / Jev** | same slot, typed answers with confidence | the original design's assessor | needs paid credits; not connected |
+| **Slack** | one message when a decision needs a person | a human should hear about a blocked payment where they already are | built and tested, no workspace on this account → `off` |
+
+Nothing here is decorative: each row either changes a decision, files something a human reads, or holds the record. The ones that are not connected say so on the console, on the `/app/connectors` page, and in `docs/PROOF_LEDGER.md`.
+
+## What this would be without Fly
+
+Strip out Sprites and the product is still real, but it loses its hands.
+
+**What survives untouched** — this is the portable core, and it has no Fly import anywhere in it:
+
+- the versioned event contract, the SDK, and OpenTelemetry ingestion
+- the deterministic policy, with versions, diffs and a dry-run against history
+- the handler registry with declared contracts, and hash-bound single-use approvals
+- verify-first, the reconcile re-read, and the settlement check after a success
+- the Evidence Passport, metrics, retention and erasure, per-person access and audit
+
+**What goes away with Sprites:**
+
+- **acting on the watched machine.** No `exec`, no checkpoint, no restore. SCOUT could tell you a retry is safe but not do it.
+- **the two-machine separation.** You'd run both on one host and lose the property that the repairer is not the repair target.
+- **filesystem snapshots as a primitive.** You'd be building volume snapshots, or accepting that a destructive action is irreversible.
+- **credential brokerage.** You'd be injecting provider keys into the agent's environment and rotating them yourself.
+- **the economics.** A VM per agent that sleeps when idle is not something you get for free anywhere else.
+
+So: without Fly this is a reliability *brain* that can decide, verify and produce evidence, but needs somebody else's infrastructure to act. With Fly it is a brain with hands, on a machine that isn't the one it's repairing. That is the whole reason the build is on Sprites rather than on a VPS.
 
 ## The evidence
 
