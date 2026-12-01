@@ -4,6 +4,14 @@ A reliability and recovery layer for AI agents. It records what a run actually d
 
 The build specification is in [`docs/`](docs) (`01_SCOUT_Product_Idea.pdf` … `04_SCOUT_Build_Plan.pdf`).
 
+## A timeout is not proof that nothing happened
+
+A request can time out after the provider committed, with only the answer lost. An independent read is necessary but not sufficient: a lookup can race a slow write, so "not found" right after a timeout is not evidence of absence. SCOUT handles that in three places:
+
+- **A payment or message without a provider idempotency key fails closed** (`BLOCK`) with that reason. The provider has nothing to deduplicate on, so there is no safe repeat.
+- **A negative verification for a high-risk side effect is re-read** after pauses before it is believed; a late write is found instead of retried. If it still reads empty, the incident escalates to a human with the reason that absence was not proven.
+- **Approval refuses to execute a keyless payment** even with a human's yes.
+
 ## What it will not do
 
 - It will not retry a payment that may already have gone through. It checks first.
