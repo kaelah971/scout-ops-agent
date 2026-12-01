@@ -4,6 +4,16 @@ A reliability and recovery layer for AI agents. It records what a run actually d
 
 The build specification is in [`docs/`](docs) (`01_SCOUT_Product_Idea.pdf` … `04_SCOUT_Build_Plan.pdf`).
 
+## A success is not proof either
+
+A 200 from the provider is the agent's claim. The provider can still have committed twice — a duplicate submit, an internal retry, a bug — while the agent moves on believing it worked. So for a **payment or message** that reports success, the worker asks the provider how many effects exist for it:
+
+- one, as the contract expects → audit `settlement.verified`, nothing else;
+- more than expected → a **blocked** incident: the agent thinks it worked and it did not, once;
+- none visible after re-reads → an **approval**: absence is not proof, so nothing is repeated.
+
+Console handlers can name the field that carries the count (`count_field`, e.g. `open_issues_count`); without one, a settlement can still catch "nothing there" but not a silent duplicate. It costs one extra provider call per successful payment.
+
 ## A timeout is not proof that nothing happened
 
 A request can time out after the provider committed, with only the answer lost. An independent read is necessary but not sufficient: a lookup can race a slow write, so "not found" right after a timeout is not evidence of absence. SCOUT handles that in three places:
