@@ -14,9 +14,12 @@ import { isReadAllowed } from "../handlers/registry.ts";
 import { handlerFromConfig, safeEndpoint, type HandlerConfigRow } from "../handlers/config.ts";
 import { listGatewayConnectors } from "../adapters/gateway.ts";
 import { simulatePolicy } from "../policy-sim.ts";
+import { asJson } from "../domain/json.ts";
 import { planRetention, applyRetention, eraseIncident, DEFAULT_RETENTION_DAYS } from "../retention.ts";
 import { computeMetrics } from "../metrics.ts";
 import { otlpToEvents } from "../otlp.ts";
+import { enqueueSettlement, SETTLE_SIDE_EFFECTS, runSettlement, claimNextSettlement } from "../settlement.ts";
+import { configuredHandlerFor } from "../handlers/config.ts";
 import { activePolicy, policyHistory, publishPolicy, revertPolicy, validateRules } from "../policy-store.ts";
 import { principalForToken, createUser, listUsers, setUserDisabled, roleAtLeast, ROLES, type Principal, type Role } from "./users.ts";
 import { audit } from "../db/audit.ts";
@@ -215,7 +218,27 @@ export function createApp(deps: AppDeps) {
     if (!r.ok) return c.json({ error: r.error }, 400);
     // A grouped sighting does not get its own decision: the head already has one.
     if (r.incident_id && !r.duplicate && !r.grouped_into) void enqueue(r.incident_id);
-    return c.json({ ok: true, duplicate: r.duplicate, event_id: r.event_id, incident_id: r.incident_id });
+
+    // A success on a payment or message is the agent's claim, not proof. Queue a settlement
+    // check so a silent duplicate is caught by the provider's own ledger.
+    let settlement: string | undefined;
+    if (r.ok && !r.duplicate) {
+      const body = await db.one<{ body: any }>("select body from events where project_id = $1 and event_id = $2", [c.get("projectId"), r.event_id]);
+      const event = asJson<any>(body?.body);
+      if (event?.event_type === "step_completed") {
+        const handler = (await configuredHandlerFor(db, c.get("projectId"), event.operation?.name)) ?? registry.forOperation(event.operation?.name);
+        if (handler?.verify && (SETTLE_SIDE_EFFECTS as readonly string[]).includes(handler.contract.side_effect)) {
+          settlement = await enqueueSettlement(db, {
+            projectId: c.get("projectId"),
+            runId: event.run_id,
+            stepId: event.step_id,
+            operation: event.operation.name,
+            payload: { operation: event.operation.name, idempotency_key: event.operation?.idempotency_key, args: event.evidence?.safe_metadata ?? {} },
+          });
+        }
+      }
+    }
+    return c.json({ ok: true, duplicate: r.duplicate, event_id: r.event_id, incident_id: r.incident_id, settlement });
   });
 
   // OpenTelemetry ingress: the same pipeline, without asking anyone to adopt our SDK.

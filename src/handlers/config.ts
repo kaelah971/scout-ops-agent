@@ -20,6 +20,8 @@ export interface HandlerConfigRow {
   execute_method: string;
   verify_url: string | null;
   verify_expect: unknown;
+  expect_count: number;
+  count_field: string | null;
   description: string | null;
 }
 
@@ -93,7 +95,20 @@ export function handlerFromConfig(row: HandlerConfigRow): RecoveryHandler | null
       try {
         const r = await call(verifyUrl, "GET", payload);
         const ok = matches(r.status, r.body, row.verify_expect);
-        return ok ? { state: "completed", detail: `${r.detail} — matched the declared expectation` } : { state: "not_completed", detail: `${r.detail} — did not match` };
+        // A count in the provider's answer is what catches a silent duplicate, not the status.
+        let observed: number | undefined;
+        if (row.count_field) {
+          try {
+            const parsed = JSON.parse(r.body) as Record<string, unknown>;
+            const raw = row.count_field.split(".").reduce<any>((acc, k) => (acc == null ? acc : acc[k]), parsed);
+            if (typeof raw === "number") observed = raw;
+          } catch {
+            /* not JSON: no count */
+          }
+        }
+        return ok
+          ? { state: "completed" as const, detail: `${r.detail} — matched the declared expectation`, observed_count: observed }
+          : { state: "not_completed" as const, detail: `${r.detail} — did not match`, observed_count: observed };
       } catch (err) {
         return { state: "unknown", detail: `Verification call failed: ${String((err as Error).message ?? err).slice(0, 200)}` };
       }

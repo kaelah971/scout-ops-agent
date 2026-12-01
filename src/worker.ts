@@ -3,6 +3,7 @@
 // (`for update skip locked`) and because an action id can only execute once.
 import { openDb, type DB } from "./db/pg.ts";
 import { claimNextIncident, processIncident } from "./pipeline.ts";
+import { claimNextSettlement, runSettlement, SETTLEMENT_CHANNEL } from "./settlement.ts";
 import type { PipelineDeps } from "./pipeline.ts";
 
 export interface WorkerOptions {
@@ -51,12 +52,22 @@ export async function runWorker(opts: WorkerOptions): Promise<{ processed: numbe
   const log = opts.onLog ?? ((line: Record<string, unknown>) => console.log(JSON.stringify(line)));
   const wake = createWake();
   let notified = 0;
-  const unlisten = opts.db.listen
-    ? await opts.db.listen(INCIDENT_CHANNEL, () => {
+  const unlisteners: Array<() => Promise<void>> = [];
+  if (opts.db.listen) {
+    unlisteners.push(
+      await opts.db.listen(INCIDENT_CHANNEL, () => {
         notified++;
         wake.ping();
-      })
-    : null;
+      }),
+    );
+    unlisteners.push(
+      await opts.db.listen(SETTLEMENT_CHANNEL, () => {
+        notified++;
+        wake.ping();
+      }),
+    );
+  }
+  const unlisten = unlisteners.length ? async () => { for (const u of unlisteners) await u(); } : null;
   log({ msg: "worker.listening", channel: INCIDENT_CHANNEL, listening: !!unlisten, concurrency });
 
   let processed = 0;
@@ -75,6 +86,19 @@ export async function runWorker(opts: WorkerOptions): Promise<{ processed: numbe
         await Promise.race(inFlight);
         continue;
       }
+      // Settlements first: they are short, and they are about money that already moved.
+      const settlement = await claimNextSettlement(opts.db, opts.projectId);
+      if (settlement) {
+        const startedS = Date.now();
+        try {
+          const r = await runSettlement({ db: opts.db, registry: opts.deps.registry, adapters: opts.deps.adapters, sleep: opts.deps.sleep }, settlement);
+          log({ msg: "worker.settlement", settlement: settlement.id, result: r.result, incident: r.incidentId, ms: Date.now() - startedS });
+        } catch (err) {
+          log({ msg: "worker.settlement_error", settlement: settlement.id, error: String(err).slice(0, 300) });
+        }
+        continue;
+      }
+
       const id = await claimNextIncident(opts.db, opts.projectId);
       if (!id) {
         if (opts.once) return;

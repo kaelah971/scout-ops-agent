@@ -170,6 +170,8 @@ create table if not exists handler_configs (
   execute_method text not null default 'POST',
   verify_url    text,
   verify_expect jsonb not null default '{"status":[200]}'::jsonb,
+  expect_count int not null default 1,
+  count_field  text,
   description   text,
   disabled      boolean not null default false,
   created_at    timestamptz not null default now(),
@@ -186,6 +188,8 @@ create table if not exists policies (
   active     boolean not null default true,
   created_at timestamptz not null default now()
 );
+alter table handler_configs add column if not exists expect_count int not null default 1;
+alter table handler_configs add column if not exists count_field text;
 alter table policies add column if not exists note text;
 alter table policies add column if not exists created_by text;
 create unique index if not exists policies_one_active on policies(project_id) where active;
@@ -231,6 +235,23 @@ create table if not exists attempts (
 create index if not exists attempts_proposal on attempts(proposal_id, started_at);
 -- One action id, one execution: a replayed worker cannot run the same action twice.
 create unique index if not exists attempts_action_unique on attempts(proposal_id, action_id);
+
+-- Settlement checks: a successful high-risk step is not taken at its word. The worker asks
+-- the provider how many effects exist for it, and opens an incident when the answer disagrees.
+create table if not exists settlements (
+  id          text primary key,
+  project_id  text not null references projects(id) on delete cascade,
+  run_id      text not null,
+  step_id     text not null,
+  operation   text not null,
+  payload     jsonb not null default '{}'::jsonb,
+  status      text not null default 'pending',
+  result      text,
+  created_at  timestamptz not null default now(),
+  claimed_at  timestamptz,
+  done_at     timestamptz
+);
+create index if not exists settlements_pending on settlements(project_id, created_at) where status = 'pending';
 
 -- Append-only. Enforced in the database, not by convention.
 create table if not exists audit (

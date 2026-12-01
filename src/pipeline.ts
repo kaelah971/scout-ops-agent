@@ -11,6 +11,7 @@ import { sha256, stableStringify, asJson } from "./domain/json.ts";
 import { audit } from "./db/audit.ts";
 import { evaluate, backoffMs, classifyError, DEFAULT_RULES, POLICY_VERSION, type Decision, type PolicyRules } from "./policy.ts";
 import { activePolicy } from "./policy-store.ts";
+import { raiseTicketFor } from "./tickets.ts";
 import type { HandlerRegistry, HandlerPayload, RecoveryHandler } from "./handlers/registry.ts";
 import { configuredHandlerFor, configuredHandlerById } from "./handlers/config.ts";
 import type { Adapters } from "./adapters/index.ts";
@@ -209,11 +210,11 @@ export async function processIncident(deps: PipelineDeps, incidentId: string, op
     case "BLOCK":
       await db.query("update proposals set status = 'blocked' where id = $1", [proposalId]);
       await setIncident(db, incidentId, { status: "blocked", severity: decision.risk });
-      await raiseTicket(deps, projectId, incidentId, ctx, handler, decision);
+      await raiseTicketFor(deps, projectId, incidentId, ctx, handler, decision);
       break;
     case "REQUIRE_APPROVAL":
       await awaitApproval(db, incidentId, proposalId, decision.risk);
-      await raiseTicket(deps, projectId, incidentId, ctx, handler, decision);
+      await raiseTicketFor(deps, projectId, incidentId, ctx, handler, decision);
       break;
     case "VERIFY_FIRST":
       await verifyFirst(deps, projectId, incidentId, proposalId, handler!, payload, decision);
@@ -345,7 +346,7 @@ async function autoRetry(deps: PipelineDeps, projectId: string, incidentId: stri
   const nextId = await createProposal(db, incidentId, h, next, payload);
   await awaitApproval(db, incidentId, nextId, next.risk);
   const built = await buildContext(db, incidentId);
-  if (built) await raiseTicket(deps, projectId, incidentId, built.ctx, h, next);
+  if (built) await raiseTicketFor(deps, projectId, incidentId, built.ctx, h, next);
 }
 
 async function verifyFirst(deps: PipelineDeps, projectId: string, incidentId: string, proposalId: string, h: RecoveryHandler, payload: HandlerPayload, d: Decision) {
@@ -381,46 +382,7 @@ async function verifyFirst(deps: PipelineDeps, projectId: string, incidentId: st
   const next = await createProposal(db, incidentId, h, { ...d, outcome: "REQUIRE_APPROVAL", reasons: [...d.reasons, note] }, payload);
   await awaitApproval(db, incidentId, next, d.risk);
   const built = await buildContext(db, incidentId);
-  if (built) await raiseTicket(deps, projectId, incidentId, built.ctx, h, d);
-}
-
-/** One ticket per incident, only when a human is actually needed. */
-async function raiseTicket(deps: PipelineDeps, projectId: string, incidentId: string, ctx: IncidentContext, handler: RecoveryHandler | null, d: Decision) {
-  const { db, adapters } = deps;
-  const issues = adapters.issues;
-  if (!issues?.configured()) return;
-  const existing = await db.one<{ issue_url: string | null }>("select issue_url from incidents where id = $1", [incidentId]);
-  if (existing?.issue_url) return;
-
-  const base = process.env.SCOUT_PUBLIC_URL?.replace(/\/$/, "");
-  const body = [
-    `**Incident:** \`${incidentId}\``,
-    `**Decision:** ${d.outcome} (risk ${d.risk}, policy ${POLICY_VERSION})`,
-    `**Operation:** \`${ctx.operation.name}\` — side effect \`${ctx.operation.side_effect}\`, ${ctx.operation.idempotent ? "idempotent" : "not idempotent"}`,
-    `**Error:** ${ctx.error.class}${ctx.error.http_status ? ` (HTTP ${ctx.error.http_status})` : ""}`,
-    "",
-    "**Why:**",
-    ...d.reasons.map((r) => `- ${r}`),
-    "",
-    base ? `[Open the Evidence Passport](${base}/app/evidence/${incidentId})` : "",
-    "",
-    "_Filed by SCOUT. The decision came from a deterministic policy; no model output can authorise an action._",
-  ].join("\n");
-
-  const r = await issues.file({ incidentId, title: `SCOUT: ${d.outcome} — ${ctx.operation.name} (${ctx.error.class})`, body, labels: ["scout"] });
-
-  // Tell a person where they already watch, not only where the repository is.
-  if (deps.adapters.notifier.configured()) {
-    const link = base ? ` · <${base}/app/incidents/${incidentId}|open the incident>` : "";
-    const n = await deps.adapters.notifier.send({
-      incidentId,
-      title: `SCOUT: ${d.outcome} · ${ctx.operation.name} · ${ctx.error.class}${ctx.error.http_status ? ` ${ctx.error.http_status}` : ""}`,
-      text: `${d.reasons[0] ?? ""}${link}`,
-    });
-    await audit(db, projectId, "scout", n.ok ? "notify.sent" : "notify.failed", incidentId, { note: n.note ?? deps.adapters.notifier.name });
-  }
-  await audit(db, projectId, "scout", r.ok ? "ticket.filed" : "ticket.failed", incidentId, { url: r.url, note: r.note });
-  if (r.ok && r.url) await db.query("update incidents set issue_url = $1 where id = $2", [r.url, incidentId]);
+  if (built) await raiseTicketFor(deps, projectId, incidentId, built.ctx, h, d);
 }
 
 export type ApprovalResult = { ok: true; status: string } | { ok: false; code: number; error: string };

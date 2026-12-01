@@ -3,7 +3,7 @@
 import type { HandlerContract } from "../policy.ts";
 import type { SpriteRuntime } from "../adapters/types.ts";
 
-export type VerifyResult = { state: "completed" | "not_completed" | "unknown"; detail: string };
+export type VerifyResult = { state: "completed" | "not_completed" | "unknown"; detail: string; observed_count?: number };
 export type ExecResult = { ok: boolean; unavailable?: boolean; detail: string };
 
 export interface HandlerPayload {
