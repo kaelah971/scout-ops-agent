@@ -481,3 +481,49 @@ test("reconcile: a negative read is re-read before it is believed", async () => 
   const rechecks = await db.query<any>("select action from audit where action = 'verify.recheck'");
   assert.equal(rechecks.length, 2, "two re-reads before the third read saw the charge");
 });
+
+test("guest console: anyone can read, nobody can change anything without signing in", async () => {
+  const { app } = makeApp();
+  const form = { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "decision=approve&proposal_id=x&payload_hash=y" };
+
+  // Read-only pages open without a token, and say so.
+  for (const path of ["/", "/app", "/app/incidents", "/app/agents", "/app/policies", "/app/handlers"]) {
+    const res = await app.request(path);
+    assert.equal(res.status, 200, path);
+  }
+  const overview = await (await app.request("/app")).text();
+  assert.match(overview, /You're looking around/);
+  assert.match(overview, /Owner sign-in/);
+  assert.doesNotMatch(overview, /href="\/app\/keys"/);
+
+  // Credentials and account pages still need a person.
+  for (const path of ["/app/keys", "/app/connectors", "/app/retention"]) {
+    const res = await app.request(path);
+    assert.equal(res.status, 302, path);
+    assert.match(res.headers.get("location") ?? "", /^\/login/);
+  }
+  assert.equal((await app.request("/app/users")).status, 302);
+
+  // Every change is refused for a guest.
+  for (const path of ["/app/incidents/inc_x/approve", "/app/incidents/inc_x/erase", "/app/keys", "/app/handlers", "/app/policies/simulate", "/app/retention"]) {
+    const res = await app.request(path, form);
+    assert.equal(res.status, 302, path);
+    assert.match(res.headers.get("location") ?? "", /^\/(login|app)/, path);
+  }
+  assert.equal((await app.request("/v1/incidents")).status, 401);
+
+  // The landing page carries the judges' tour with real sandbox buttons.
+  const landing = await (await app.request("/")).text();
+  assert.match(landing, /id="judges"/);
+  assert.match(landing, /action="\/start\/try"/);
+});
+
+test("guest console can be switched off", async () => {
+  const { app } = createApp({ db, registry: handlers, adapters: adapters(), adminToken: ADMIN, projectId, guestConsole: false, sleep: async () => {}, backoffBaseMs: 1, reconcileDelaysMs: [] });
+  const res = await app.request("/app");
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("location"), "/login");
+  const signedIn = await app.request("/app", { headers: { authorization: `Bearer ${ADMIN}` } });
+  assert.equal(signedIn.status, 200);
+  assert.doesNotMatch(await signedIn.text(), /You're looking around/);
+});

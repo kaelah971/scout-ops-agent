@@ -33,6 +33,8 @@ export interface AppDeps {
   adminToken: string;
   projectId: string;
   publicUrl?: string;
+  /** Let anyone read the console without signing in. Changes still need a person with a role. Default true. */
+  guestConsole?: boolean;
   /** false when a separate worker owns the queue. */
   queueInProcess?: boolean;
   sleep?: (ms: number) => Promise<void>;
@@ -142,9 +144,11 @@ export function createApp(deps: AppDeps) {
     notifier: adapters.notifier.configured(),
     vault: adapters.vault.configured(),
   });
-  const chrome = async (): Promise<ui.Chrome> => {
+  const guestConsole = deps.guestConsole ?? true;
+  const chrome = async (c: any): Promise<ui.Chrome> => {
     const ws = await db.one<{ owner_email: string }>("select owner_email from workspaces order by created_at limit 1");
-    return { email: ws?.owner_email ?? "operator", integrations: integrations() };
+    const p = await principalOf(c);
+    return { email: p?.email ?? ws?.owner_email ?? "operator", integrations: integrations(), guest: !p };
   };
 
   // ---------- auth ----------
@@ -505,16 +509,16 @@ export function createApp(deps: AppDeps) {
     const incident = await db.one("select * from incidents where run_id = $1 order by created_at desc limit 1", [run.id]);
     const proposal = incident ? await db.one("select * from proposals where incident_id = $1 order by created_at desc limit 1", [incident.id]) : null;
     const attempts = proposal ? await db.query("select * from attempts where proposal_id = $1 order by started_at", [proposal.id]) : [];
-    return c.html(ui.sharedRunPage({ run, steps, incident, proposal, attempts }));
+    return c.html(ui.sharedRunPage({ run, steps, incident, proposal, attempts, guestConsole }));
   });
 
   // ---------- console pages ----------
-  app.get("/login", (c) => c.html(ui.loginPage()));
+  app.get("/login", (c) => c.html(ui.loginPage(undefined, guestConsole)));
   app.post("/login", async (c) => {
     const form = await c.req.parseBody();
     const token = String(form.token ?? "");
     const userId = safeEqual(token, adminToken) ? "bootstrap" : (await principalForToken(db, token))?.id;
-    if (!userId) return c.html(ui.loginPage("That token was not accepted."), 401);
+    if (!userId) return c.html(ui.loginPage("That access key was not accepted. Check for a missing character, or ask the owner for a new one.", guestConsole), 401);
     setCookie(c, SESSION_COOKIE, sessionValue(userId), { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.url.startsWith("https") });
     return c.redirect("/app");
   });
@@ -523,8 +527,14 @@ export function createApp(deps: AppDeps) {
     return c.redirect("/");
   });
 
+  // Read-only pages: open to guests when guestConsole is on. Every POST still checks for a person.
   const page = async (c: any, render: () => Promise<string>) => {
-    if (!(await isOperator(c))) return c.redirect("/login");
+    if (!guestConsole && !(await isOperator(c))) return c.redirect("/login");
+    return c.html(await render());
+  };
+  // Pages that show credentials or account details: always need a person.
+  const privatePage = async (c: any, render: () => Promise<string>) => {
+    if (!(await isOperator(c))) return c.redirect("/login?next=" + encodeURIComponent(new URL(c.req.url).pathname));
     return c.html(await render());
   };
 
@@ -537,6 +547,10 @@ export function createApp(deps: AppDeps) {
         recovered: await count("select count(*) n from incidents where project_id = $1 and status in ('recovered','resolved_no_retry')"),
         blocked: await count("select count(*) n from incidents where project_id = $1 and status = 'blocked'"),
         waiting: await count("select count(*) n from incidents where project_id = $1 and status = 'awaiting_approval'"),
+        targets: TARGETS,
+        latestIncidentId:
+          (await db.one<{ id: string }>("select id from incidents where project_id = $1 and status <> 'grouped' order by created_at desc limit 1", [projectId]))?.id ?? null,
+        guestConsole,
       }),
     );
   });
@@ -551,7 +565,7 @@ export function createApp(deps: AppDeps) {
         [projectId],
       );
       const metrics = await computeMetrics(db, projectId, 7);
-      return ui.overviewPage(await chrome(), {
+      return ui.overviewPage(await chrome(c), {
         metrics,
         counts: {
           agents: await count("select count(*) n from agents where project_id = $1"),
@@ -573,12 +587,12 @@ export function createApp(deps: AppDeps) {
          from agents a where a.project_id = $1 order by a.last_seen_at desc nulls last`,
         [projectId],
       );
-      return ui.agentsPage(await chrome(), agents, deps.publicUrl ?? "http://localhost:8080");
+      return ui.agentsPage(await chrome(c), agents, deps.publicUrl ?? "http://localhost:8080");
     }),
   );
 
   app.get("/app/connectors", (c) =>
-    page(c, async () => {
+    privatePage(c, async () => {
       const seen = await listGatewayConnectors();
       const used: Record<string, string> = {
         custom_api: adapters.memory.configured() ? "incident memory (Pinecone)" : "",
@@ -590,7 +604,7 @@ export function createApp(deps: AppDeps) {
         box: adapters.vault.configured() ? "evidence export" : "",
       };
       return ui.connectorsPage(
-        await chrome(),
+        await chrome(c),
         seen.connectors.map((k) => ({ provider: k.provider, connected: true, account: k.account, usedFor: used[k.provider] || "available, unused" })),
         seen.ok ? undefined : `Could not read the gateway list: ${seen.note}`
       );
@@ -600,7 +614,7 @@ export function createApp(deps: AppDeps) {
   app.get("/app/handlers", (c) =>
     page(c, async () =>
       ui.handlersPage(
-        await chrome(),
+        await chrome(c),
         await db.query("select * from handler_configs where project_id = $1 order by created_at desc", [projectId]),
         registry.list().filter((h) => !String(h.id).startsWith("cfg:")),
       ),
@@ -613,7 +627,7 @@ export function createApp(deps: AppDeps) {
     const r = await addHandlerRow(Object.fromEntries(Object.entries(form).map(([k, v]) => [k, String(v)])));
     const configured = await db.query("select * from handler_configs where project_id = $1 order by created_at desc", [projectId]);
     const builtins = registry.list().filter((h) => !String(h.id).startsWith("cfg:"));
-    if (r.error) return c.html(ui.handlersPage(await chrome(), configured, builtins, r.error), 400);
+    if (r.error) return c.html(ui.handlersPage(await chrome(c), configured, builtins, r.error), 400);
     return c.redirect("/app/handlers");
   });
 
@@ -624,7 +638,7 @@ export function createApp(deps: AppDeps) {
     const t = await testHandlerVerification(db, row, "operator");
     const configured = await db.query("select * from handler_configs where project_id = $1 order by created_at desc", [projectId]);
     const builtins = registry.list().filter((h) => !String(h.id).startsWith("cfg:"));
-    return c.html(ui.handlersPage(await chrome(), configured, builtins, undefined, { id: row.id, ...(t as any) }));
+    return c.html(ui.handlersPage(await chrome(c), configured, builtins, undefined, { id: row.id, ...(t as any) }));
   });
 
   app.post("/app/handlers/:id/delete", async (c) => {
@@ -640,7 +654,7 @@ export function createApp(deps: AppDeps) {
   app.get("/app/agents/:id", (c) =>
     page(c, async () => {
       const agent = await db.one("select * from agents where id = $1 and project_id = $2", [c.req.param("id"), projectId]);
-      if (!agent) return ui.overviewPage(await chrome(), { counts: {}, incidents: [] });
+      if (!agent) return ui.overviewPage(await chrome(c), { counts: {}, incidents: [] });
       const runs = await db.query(
         "select r.*, (select count(*) from steps s where s.run_id = r.id) as steps from runs r where r.agent_id = $1 order by r.started_at desc limit 25",
         [agent.id],
@@ -650,7 +664,7 @@ export function createApp(deps: AppDeps) {
          from incidents i join runs r on r.id = i.run_id where r.agent_id = $1 order by i.created_at desc limit 25`,
         [agent.id],
       );
-      return ui.agentPage(await chrome(), agent, runs, incidents);
+      return ui.agentPage(await chrome(c), agent, runs, incidents);
     }),
   );
 
@@ -659,7 +673,7 @@ export function createApp(deps: AppDeps) {
     if (!me) return c.redirect("/app");
     return c.html(await (async () => {
       const ws = await db.one<{ workspace_id: string }>("select workspace_id from projects where id = $1", [projectId]);
-      return ui.usersPage(await chrome(), await listUsers(db, ws!.workspace_id), me, String(c.req.query("fresh") ?? "") || undefined, String(c.req.query("error") ?? "") || undefined);
+      return ui.usersPage(await chrome(c), await listUsers(db, ws!.workspace_id), me, String(c.req.query("fresh") ?? "") || undefined, String(c.req.query("error") ?? "") || undefined);
     })());
   });
 
@@ -708,10 +722,10 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/app/retention", (c) =>
-    page(c, async () => {
+    privatePage(c, async () => {
       const days = Number(c.req.query("days") ?? DEFAULT_RETENTION_DAYS);
       const plan = await planRetention(db, projectId, Number.isFinite(days) ? days : DEFAULT_RETENTION_DAYS);
-      return ui.retentionPage(await chrome(), plan, (c.req.query("result") ?? null) as any, c.req.query("error") ?? undefined);
+      return ui.retentionPage(await chrome(c), plan, (c.req.query("result") ?? null) as any, c.req.query("error") ?? undefined);
     }),
   );
 
@@ -741,15 +755,15 @@ export function createApp(deps: AppDeps) {
          where i.project_id = $1 and i.status <> 'grouped' and ($2::text is null or i.status = $2) order by i.created_at desc limit 200`,
         [projectId, status === "all" ? null : status],
       );
-      return ui.incidentsPage(await chrome(), rows.map((i: any) => ({ ...i, operation: String(i.error_signature).split(":")[0] })), status);
+      return ui.incidentsPage(await chrome(c), rows.map((i: any) => ({ ...i, operation: String(i.error_signature).split(":")[0] })), status);
     }),
   );
 
   app.get("/app/incidents/:id", (c) =>
     page(c, async () => {
       const d = await incidentDetail(db, projectId, c.req.param("id"));
-      if (!d) return ui.overviewPage(await chrome(), { counts: {}, incidents: [] });
-      return ui.incidentPage(await chrome(), d, registry.list());
+      if (!d) return ui.overviewPage(await chrome(c), { counts: {}, incidents: [] });
+      return ui.incidentPage(await chrome(c), d, registry.list());
     }),
   );
 
@@ -773,8 +787,8 @@ export function createApp(deps: AppDeps) {
   app.get("/app/runs/:id", (c) =>
     page(c, async () => {
       const run = await db.one("select r.*, a.name as agent_name from runs r join agents a on a.id=r.agent_id where r.id=$1 and r.project_id=$2", [c.req.param("id"), projectId]);
-      if (!run) return ui.overviewPage(await chrome(), { counts: {}, incidents: [] });
-      return ui.runPage(await chrome(), run, await db.query("select * from steps where run_id=$1 order by sequence", [run.id]));
+      if (!run) return ui.overviewPage(await chrome(c), { counts: {}, incidents: [] });
+      return ui.runPage(await chrome(c), run, await db.query("select * from steps where run_id=$1 order by sequence", [run.id]));
     }),
   );
 
@@ -782,7 +796,7 @@ export function createApp(deps: AppDeps) {
     page(c, async () => {
       const active = await activePolicy(db, projectId);
       const history = await policyHistory(db, projectId);
-      return ui.policiesPage(await chrome(), active.rules, active.version, registry.list(), undefined, JSON.stringify(active.rules, null, 2), history, await pageRole(c, "owner"));
+      return ui.policiesPage(await chrome(c), active.rules, active.version, registry.list(), undefined, JSON.stringify(active.rules, null, 2), history, await pageRole(c, "owner"));
     }),
   );
 
@@ -794,17 +808,17 @@ export function createApp(deps: AppDeps) {
     try {
       parsed = JSON.parse(draft);
     } catch {
-      return c.html(ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list(), { error: "That is not valid JSON." }, draft), 400);
+      return c.html(ui.policiesPage(await chrome(c), DEFAULT_RULES, POLICY_VERSION, registry.list(), { error: "That is not valid JSON." }, draft), 400);
     }
     const bad = validateRules(parsed);
-    if (bad) return c.html(ui.policiesPage(await chrome(), DEFAULT_RULES, POLICY_VERSION, registry.list(), { error: bad }, draft), 400);
+    if (bad) return c.html(ui.policiesPage(await chrome(c), DEFAULT_RULES, POLICY_VERSION, registry.list(), { error: bad }, draft), 400);
     const sim = await simulatePolicy(db, registry, { rules: parsed as any });
     const active = await activePolicy(db, projectId);
-    return c.html(ui.policiesPage(await chrome(), active.rules, active.version, registry.list(), { result: sim }, draft, await policyHistory(db, projectId), await pageRole(c, "owner")));
+    return c.html(ui.policiesPage(await chrome(c), active.rules, active.version, registry.list(), { result: sim }, draft, await policyHistory(db, projectId), await pageRole(c, "owner")));
   });
 
   app.get("/app/keys", (c) =>
-    page(c, async () => ui.keysPage(await chrome(), await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id=$1 order by created_at desc", [projectId]))),
+    privatePage(c, async () => ui.keysPage(await chrome(c), await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id=$1 order by created_at desc", [projectId]))),
   );
 
   app.post("/app/keys", async (c) => {
@@ -812,7 +826,7 @@ export function createApp(deps: AppDeps) {
     const form = await c.req.parseBody();
     const key = await issueProjectKey(db, projectId, String(form.label ?? "console").slice(0, 60));
     const keys = await db.query("select id, prefix, label, created_at, revoked_at from project_keys where project_id=$1 order by created_at desc", [projectId]);
-    return c.html(ui.keysPage(await chrome(), keys, key));
+    return c.html(ui.keysPage(await chrome(c), keys, key));
   });
 
   app.post("/app/keys/:id/revoke", async (c) => {
@@ -824,13 +838,13 @@ export function createApp(deps: AppDeps) {
   app.get("/app/evidence/:id", (c) =>
     page(c, async () => {
       const d = await incidentDetail(db, projectId, c.req.param("id").replace(/\.md$/, ""));
-      if (!d) return ui.overviewPage(await chrome(), { counts: {}, incidents: [] });
-      return ui.evidencePage(await chrome(), passportMarkdown(d), d.incident.id);
+      if (!d) return ui.overviewPage(await chrome(c), { counts: {}, incidents: [] });
+      return ui.evidencePage(await chrome(c), passportMarkdown(d), d.incident.id);
     }),
   );
   // A real file download, so an Evidence Passport does not need a third-party account.
   app.get("/app/evidence/:id/download", async (c) => {
-    if (!(await isOperator(c))) return c.redirect("/login");
+    if (!guestConsole && !(await isOperator(c))) return c.redirect("/login");
     const id = (c.req.param("id") ?? "").replace(/\.md$/, "");
     const d = await incidentDetail(db, projectId, id);
     if (!d) return c.text("not found", 404);

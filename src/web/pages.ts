@@ -6,55 +6,63 @@ const esc = (s: unknown) =>
 const CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap');
 :root{
-  --canvas:#F2F1ED; --surface:#FBFAF7; --sunken:#E9E8E3; --line:#E1E0DA;
-  --ink:#141414; --muted:#6E6E67; --faint:#9A9A92;
+  --canvas:#EEEEEC; --surface:#FFFFFF; --panel:#F3F3F1; --sunken:#EAEAE7; --line:#E4E4E0;
+  --ink:#111111; --muted:#6B6B66; --faint:#9C9C96;
   --ok:#DDEBD7; --ok-ink:#2C4A2B; --warn:#F6E7C6; --warn-ink:#6B4B12;
   --hold:#F8D6C6; --hold-ink:#6C2F1C; --stop:#DBE3E8; --stop-ink:#2B3C46;
   --sans:'Inter Tight',system-ui,-apple-system,sans-serif; --serif:'Instrument Serif',Georgia,serif;
-  --mono:'JetBrains Mono',ui-monospace,monospace; --r:26px; --r-sm:16px;
+  --mono:'JetBrains Mono',ui-monospace,monospace; --r:30px; --r-sm:18px;
+  --shadow:0 1px 2px rgba(0,0,0,.04),0 12px 32px -18px rgba(0,0,0,.18);
 }
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.6 var(--sans);letter-spacing:-.01em}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.6 var(--sans);letter-spacing:-.011em;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
-a:hover{opacity:.7}
-.wrap{max-width:960px;margin:0 auto;padding:0 22px 90px}
+a:hover{opacity:.72}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:10px}
+.wrap{max-width:1040px;margin:0 auto;padding:0 22px 90px}
+.mono,.kv dd,td{overflow-wrap:anywhere}
 
 /* nav: floating black pill */
-.nav{position:sticky;top:14px;z-index:20;display:flex;justify-content:center;margin:14px 0 8px}
-.nav-in{display:flex;align-items:center;gap:6px;background:#111;color:#F6F5F1;border-radius:999px;padding:7px 7px 7px 18px;max-width:min(960px,calc(100vw - 28px));overflow-x:auto;scrollbar-width:none}
+.nav{position:sticky;top:14px;z-index:30;display:flex;justify-content:center;margin:14px 12px 0;pointer-events:none}
+.nav-in{pointer-events:auto;display:flex;align-items:center;gap:4px;background:#111;color:#F6F5F1;border-radius:999px;padding:6px 6px 6px 20px;max-width:100%;overflow-x:auto;scrollbar-width:none;box-shadow:0 10px 30px -12px rgba(0,0,0,.45)}
 .nav-in::-webkit-scrollbar{display:none}
-.brand{font-weight:700;letter-spacing:.16em;font-size:13px;white-space:nowrap;margin-right:10px}
-.nav a.link{font-size:13.5px;color:#C9C8C2;padding:7px 10px;border-radius:999px;white-space:nowrap}
-.nav a.link:hover{color:#fff;opacity:1;background:#1D1D1D}
-.nav .spacer{flex:1}
-.nav a.cta{background:#F6F5F1;color:#111;border-radius:999px;padding:9px 16px;font-size:13px;font-weight:600;white-space:nowrap}
+.brand{font-weight:700;letter-spacing:.18em;font-size:13px;white-space:nowrap;margin-right:12px;display:flex;align-items:center;gap:9px}
+.brand i{width:9px;height:9px;border-radius:3px;background:#F6F5F1;display:inline-block;transform:rotate(45deg)}
+.nav a.link{font-size:13.5px;color:#BDBCB6;padding:8px 11px;border-radius:999px;white-space:nowrap}
+.nav a.link:hover{color:#fff;opacity:1}
+.nav .spacer{flex:1;min-width:8px}
+.nav a.cta{background:#F6F5F1;color:#111;border-radius:999px;padding:10px 17px;font-size:13px;font-weight:600;white-space:nowrap;margin-left:6px}
 .nav a.cta:hover{opacity:1;background:#fff}
-.subnav{display:flex;gap:7px;flex-wrap:wrap;justify-content:center;margin:12px 0 0}
+.guestbar{max-width:1040px;margin:14px auto 0;padding:0 22px}
+.guestbar .in{display:flex;gap:10px 16px;flex-wrap:wrap;align-items:center;justify-content:space-between;background:var(--surface);border-radius:var(--r-sm);padding:12px 12px 12px 18px;font-size:14px;color:var(--muted);box-shadow:var(--shadow)}
+.guestbar b{color:var(--ink);font-weight:600}
+.subnav{display:flex;gap:7px;flex-wrap:wrap;justify-content:center;margin:12px 0 0;padding:0 16px}
 .subnav .chip{background:var(--surface);color:var(--muted)}
-.subnav .chip.on{color:var(--ink);box-shadow:inset 0 0 0 1px #D6D5CE}
 
 /* type */
-h1{font-size:clamp(40px,7vw,66px);line-height:.98;letter-spacing:-.035em;font-weight:600;margin:0 0 14px}
-h1 .serif{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.01em}
-h2{font-size:clamp(22px,3vw,30px);line-height:1.15;letter-spacing:-.02em;font-weight:600;margin:44px 0 6px}
-h2 .serif{font-family:var(--serif);font-style:italic;font-weight:400}
-h3{font-size:17px;font-weight:600;letter-spacing:-.01em;margin:0 0 6px}
+h1{font-size:clamp(42px,7.2vw,76px);line-height:.98;letter-spacing:-.045em;font-weight:600;margin:0 0 16px}
+.serif,h1 .serif,h2 .serif{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.015em}
+h2{font-size:clamp(28px,4.2vw,44px);line-height:1.05;letter-spacing:-.035em;font-weight:600;margin:64px 0 10px}
+h3{font-size:clamp(20px,2.4vw,26px);font-weight:600;letter-spacing:-.025em;line-height:1.15;margin:0 0 8px}
 p{margin:0 0 12px}
-.lede{color:var(--muted);font-size:17px;max-width:60ch}
-.kicker{font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0 0 14px}
-.sectionnote{color:var(--muted);font-size:14px;max-width:58ch;margin:0 0 18px}
-.serif-i{font-family:var(--serif);font-style:italic}
+.lede{color:var(--muted);font-size:17px;max-width:58ch}
+.kicker{font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0 0 14px;display:block}
+.sectionnote{color:var(--muted);font-size:15px;max-width:60ch;margin:0 0 18px}
+.center{text-align:center}
+.center .lede,.center .sectionnote{margin-left:auto;margin-right:auto}
 
 /* chips + pills */
-.chip{display:inline-flex;align-items:center;gap:7px;background:#fff;border-radius:999px;padding:6px 12px;font-size:12.5px;color:var(--muted);box-shadow:0 1px 0 rgba(0,0,0,.03)}
-.chip .dot{width:7px;height:7px;border-radius:50%;background:#7BB661}
-.chip.off .dot{background:#C9C8C2}
+.chip{display:inline-flex;align-items:center;gap:8px;background:var(--surface);border-radius:999px;padding:7px 14px;font-size:13px;color:var(--muted);box-shadow:0 1px 0 rgba(0,0,0,.03)}
+.chip .dot{width:7px;height:7px;border-radius:50%;background:#5DBB63;box-shadow:0 0 0 3px rgba(93,187,99,.18)}
+.chip.off .dot{background:#C9C8C2;box-shadow:none}
+.chip.on{color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}
 .pill{display:inline-block;font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:6px 10px;border-radius:999px;background:var(--sunken);color:var(--muted);white-space:nowrap}
-.s-recovered,.s-resolved_no_retry{background:var(--ok);color:var(--ok-ink)}
+.s-recovered,.s-resolved_no_retry,.s-completed{background:var(--ok);color:var(--ok-ink)}
 .s-blocked{background:var(--stop);color:var(--stop-ink)}
 .s-awaiting_approval{background:var(--hold);color:var(--hold-ink)}
-.s-open,.s-assessing,.s-verifying,.s-recovering{background:var(--warn);color:var(--warn-ink)}
+.s-open,.s-assessing,.s-verifying,.s-recovering,.s-running{background:var(--warn);color:var(--warn-ink)}
 .s-failed,.s-recovery_failed{background:#F3D2D2;color:#6B2020}
 .s-grouped{background:var(--sunken);color:var(--muted)}
 .d-AUTO_RETRY{background:var(--ok);color:var(--ok-ink)}
@@ -63,48 +71,76 @@ p{margin:0 0 12px}
 .d-BLOCK{background:var(--stop);color:var(--stop-ink)}
 
 /* cards */
-.card{background:var(--surface);border-radius:var(--r);padding:26px 26px}
+.card{background:var(--surface);border-radius:var(--r);padding:28px;box-shadow:var(--shadow)}
 .card + .card{margin-top:12px}
-.card.sunken{background:var(--sunken)}
+.card.sunken{background:var(--panel);box-shadow:none}
+button.card{display:block;width:100%;text-align:left;border:0;cursor:pointer;font:inherit;color:var(--ink);transition:transform .18s ease,box-shadow .18s ease}
+button.card:hover{transform:translateY(-2px);box-shadow:0 1px 2px rgba(0,0,0,.05),0 18px 40px -18px rgba(0,0,0,.28)}
 .grid{display:grid;gap:12px}
-.g2{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
-.g3{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
-.g4{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
-.stat{background:var(--surface);border-radius:var(--r-sm);padding:18px 18px 16px}
-.stat b{display:block;font-size:30px;line-height:1;font-weight:600;letter-spacing:-.03em}
-.stat span{display:block;margin-top:8px;font:500 10.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+.g2{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.stat{background:var(--surface);border-radius:var(--r-sm);padding:20px 20px 18px;box-shadow:var(--shadow)}
+.stat b{display:block;font-size:32px;line-height:1;font-weight:600;letter-spacing:-.04em}
+.stat span{display:block;margin-top:10px;font:500 10.5px/1.3 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
 
-/* steps */
-.step{display:grid;grid-template-columns:auto 1fr;gap:18px;background:var(--surface);border-radius:var(--r);padding:26px}
-.step .num{width:34px;height:34px;border-radius:50%;background:var(--sunken);display:flex;align-items:center;justify-content:center;font:500 13px/1 var(--mono);color:var(--muted)}
+/* step cards (reference: text left, grey panel right) */
+.steps{display:grid;gap:16px;margin-top:34px}
+.stepcard{display:grid;grid-template-columns:1fr 1.15fr;gap:14px;background:var(--surface);border-radius:34px;padding:14px;box-shadow:var(--shadow);text-align:left}
+.stepcard .txt{padding:34px 30px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start}
+.stepcard .txt p{color:var(--muted);font-size:15px;max-width:38ch;margin:0}
+.stepcard .txt .row{margin-top:20px}
+.stepcard .panel{background:var(--panel);border-radius:24px;padding:26px;min-height:240px;display:flex;flex-direction:column;justify-content:center;gap:10px;min-width:0}
+.num{width:34px;height:34px;border-radius:50%;background:var(--sunken);display:inline-flex;align-items:center;justify-content:center;font:500 13px/1 var(--mono);color:var(--muted);margin-bottom:18px;flex:none}
+.step{display:grid;grid-template-columns:auto 1fr;gap:18px;background:var(--surface);border-radius:var(--r);padding:26px;box-shadow:var(--shadow)}
+.step .num{margin:0}
+
+/* small UI mocks inside panels */
+.logline{display:flex;gap:10px;align-items:center;font:12px/1.5 var(--mono);color:var(--muted);background:#fff;border-radius:12px;padding:9px 12px;box-shadow:0 1px 2px rgba(0,0,0,.04);min-width:0}
+.logline b{color:var(--ink);font-weight:500}
+.logline .t{color:var(--faint);flex:none}
+.logline .pill{margin-left:auto}
+.bubble{max-width:88%;padding:10px 14px;border-radius:16px;font-size:13px;line-height:1.45;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.bubble.me{align-self:flex-end;background:#111;color:#F6F5F1}
+.bubble .mono{font-size:11px}
+.doc{background:#fff;border-radius:14px;padding:16px 18px;box-shadow:0 1px 2px rgba(0,0,0,.05),0 10px 24px -16px rgba(0,0,0,.3);font:12px/1.8 var(--mono);color:var(--muted)}
+.doc b{color:var(--ink);font-weight:500}
+.doc .h{font:600 15px/1.3 var(--sans);color:var(--ink);letter-spacing:-.01em;margin-bottom:6px}
+.decisions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.decisions span{background:#fff;border-radius:12px;padding:11px 12px;font:500 11px/1 var(--mono);letter-spacing:.06em;color:var(--faint);box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.decisions span.on{background:var(--warn);color:var(--warn-ink);box-shadow:inset 0 0 0 1.5px #E2C77A}
 
 /* buttons */
-.btn{display:inline-flex;align-items:center;gap:8px;background:#111;color:#F7F6F2;border:0;border-radius:999px;padding:13px 22px;font:600 14px/1 var(--sans);cursor:pointer}
-.btn:hover{opacity:.88}
-.btn.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1px #D8D7D0}
-.btn.ghost:hover{background:#fff;opacity:1}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#111;color:#F7F6F2;border:0;border-radius:999px;padding:14px 24px;font:600 14.5px/1 var(--sans);cursor:pointer;text-align:center}
+.btn:hover{opacity:.86}
+.btn.ghost{background:var(--surface);color:var(--ink);box-shadow:inset 0 0 0 1px #DADAD5}
+.btn.ghost:hover{opacity:1;box-shadow:inset 0 0 0 1px #111}
 .btn.hold{background:var(--hold);color:var(--hold-ink)}
-.btn.small{padding:9px 14px;font-size:13px}
+.btn.small{padding:10px 15px;font-size:13px}
+.btn .arrow{display:inline-block;transition:transform .15s}
+.btn:hover .arrow{transform:translateX(3px)}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.center .row{justify-content:center}
+form.inline{display:inline}
 
 /* tables */
-.tablewrap{overflow-x:auto;background:var(--surface);border-radius:var(--r);padding:6px 6px}
+.tablewrap{overflow-x:auto;background:var(--surface);border-radius:var(--r);padding:6px;box-shadow:var(--shadow)}
 table{width:100%;border-collapse:collapse;font-size:14.5px}
-th{text-align:left;font:500 10.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);padding:14px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
-td{padding:14px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{text-align:left;font:500 10.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);padding:14px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:14px;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child td{border-bottom:0}
 td b{font-weight:600}
 .mono{font:12px/1.65 var(--mono);color:var(--muted);letter-spacing:0}
 
 /* incident strips */
 .strips{display:flex;flex-direction:column;gap:8px}
-.strip{display:grid;grid-template-columns:4px 1fr auto;gap:0;background:var(--surface);border-radius:var(--r-sm);overflow:hidden}
-.strip:hover{opacity:1;background:#fff}
+.strip{display:grid;grid-template-columns:5px 1fr auto;background:var(--surface);border-radius:var(--r-sm);overflow:hidden;box-shadow:var(--shadow);transition:transform .15s ease}
+.strip:hover{opacity:1;transform:translateX(3px)}
 .strip .bar{background:#D8D7D0}
 .strip .bar.AUTO_RETRY{background:#9FCB8C}.strip .bar.VERIFY_FIRST{background:#E8CE7A}
 .strip .bar.REQUIRE_APPROVAL{background:#E8A98C}.strip .bar.BLOCK{background:#A9BCC8}
-.strip .body{padding:14px 16px;display:flex;flex-direction:column;gap:3px;min-width:0}
-.strip .when{padding:14px 16px;font:11px/1.7 var(--mono);color:var(--faint);white-space:nowrap}
+.strip .body{padding:15px 18px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.strip .when{padding:15px 18px;font:11px/1.7 var(--mono);color:var(--faint);white-space:nowrap}
 
 /* keys / definitions */
 .kv{display:grid;grid-template-columns:190px 1fr;gap:10px 18px;margin:0}
@@ -112,42 +148,105 @@ td b{font-weight:600}
 .kv dd{margin:0}
 
 /* forms */
-label.f{display:block;margin:0 0 4px;font:500 10.5px/1.8 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
-input[type=text],input[type=password],select{width:100%;padding:13px 14px;border:0;border-radius:14px;background:#fff;color:var(--ink);font:14px/1.4 var(--sans);box-shadow:inset 0 0 0 1px var(--line)}
+label.f{display:block;margin:0 0 6px;font:500 10.5px/1.8 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+input[type=text],input[type=password],select{width:100%;padding:14px 16px;border:0;border-radius:16px;background:#fff;color:var(--ink);font:15px/1.4 var(--sans);box-shadow:inset 0 0 0 1px var(--line)}
 input:focus,select:focus{outline:2px solid #111;outline-offset:1px}
 form.stack{display:grid;gap:14px}
 
 /* content blocks */
-pre{margin:0;background:var(--sunken);border-radius:var(--r-sm);padding:20px;overflow:auto;font:12px/1.7 var(--mono);color:#2C2C28}
-.note{background:var(--sunken);border-radius:var(--r-sm);padding:16px 18px;color:var(--muted);font-size:14px}
+pre{margin:0;background:var(--panel);border-radius:var(--r-sm);padding:20px;overflow:auto;font:12px/1.7 var(--mono);color:#2C2C28}
+.note{background:var(--panel);border-radius:var(--r-sm);padding:16px 18px;color:var(--muted);font-size:14px}
 .note.err{background:#F7DEDC;color:#6B2020}
-.empty{background:var(--surface);border-radius:var(--r);padding:40px 26px;text-align:center;color:var(--muted)}
+.empty{background:var(--surface);border-radius:var(--r);padding:40px 26px;text-align:center;color:var(--muted);box-shadow:var(--shadow)}
 ul.plain{margin:0;padding-left:18px;color:var(--muted)}
 ul.plain li{margin:6px 0}
 ul.plain li b{color:var(--ink);font-weight:600}
-footer.foot{margin-top:56px;padding-top:22px;border-top:1px solid var(--line);color:var(--faint);font-size:13px;display:flex;gap:14px;flex-wrap:wrap}
+footer.foot{margin-top:72px;padding-top:22px;border-top:1px solid var(--line);color:var(--faint);font-size:13px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}
 .hero{padding:54px 0 10px}
 .hero .lede{font-size:18px}
 .hero-cta{margin:26px 0 6px}
+
+/* landing hero: centred chip, headline with an italic accent, CTA, a stack line, then the scene */
+.mhero{text-align:center;padding:78px 0 0}
+.mhero h1{max-width:14ch;margin:22px auto 18px}
+.mhero .lede{margin:0 auto;font-size:17px;max-width:46ch}
+.mhero .row{justify-content:center;margin-top:28px}
+.stackline{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:26px;font-size:12.5px;color:var(--muted);text-align:left;line-height:1.35}
+.faces{display:flex}
+.faces span{width:30px;height:30px;border-radius:50%;margin-left:-8px;border:2px solid var(--canvas);display:inline-flex;align-items:center;justify-content:center;font:600 11px/1 var(--sans);color:#fff}
+.faces span:first-child{margin-left:0}
+.stackline b{color:var(--ink);font-weight:600}
+
+/* the scene: a decision receipt with objects floating around it */
+.scene{position:relative;height:440px;max-width:780px;margin:34px auto 0}
+.receipt{position:absolute;left:50%;top:52%;width:min(360px,84vw);transform:translate(-50%,-50%) rotate(-2deg);background:#fff;border-radius:26px;padding:22px 22px 18px;box-shadow:0 2px 4px rgba(0,0,0,.05),0 40px 70px -30px rgba(0,0,0,.42);text-align:left}
+.receipt .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px}
+.receipt .op{font:600 19px/1.2 var(--sans);letter-spacing:-.02em}
+.receipt .line{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px dashed #E3E3DF;font-size:13px;color:var(--muted)}
+.receipt .line b{color:var(--ink);font-weight:500;text-align:right}
+.receipt .verdict{margin-top:12px;border-radius:14px;background:var(--warn);color:var(--warn-ink);padding:12px 14px;font-size:13px;line-height:1.45}
+.receipt .verdict strong{display:block;font:600 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;margin-bottom:6px}
+.float{position:absolute;animation:bob 7s ease-in-out infinite}
+.cube{width:66px;height:66px;border-radius:18px;background:linear-gradient(145deg,#3a3a3a,#0c0c0c 60%);box-shadow:inset 3px 3px 6px rgba(255,255,255,.18),0 24px 40px -14px rgba(0,0,0,.55)}
+.orb{width:48px;height:48px;border-radius:50%;background:radial-gradient(circle at 32% 30%,#fff 0 8%,#d4d4d0 32%,#8f8f8a 78%);box-shadow:0 18px 30px -12px rgba(0,0,0,.4)}
+.sticker{background:#fff;border-radius:999px;padding:10px 14px;font:500 12px/1 var(--mono);letter-spacing:.03em;box-shadow:0 14px 30px -14px rgba(0,0,0,.35);white-space:nowrap;display:flex;gap:8px;align-items:center;color:var(--ink)}
+.sticker i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.f1{left:10%;top:8%;rotate:-14deg}
+.f2{right:12%;top:4%;animation-delay:-2s}
+.f3{left:0;top:66%;animation-delay:-4s}
+.f4{right:0;top:44%;animation-delay:-1s}
+.f5{right:24%;bottom:1%;animation-delay:-3s}
+.f6{left:20%;bottom:3%;animation-delay:-5s}
+@keyframes bob{0%,100%{translate:0 0}50%{translate:0 -12px}}
+
+/* statement with inline mini-cards */
+.statement{max-width:900px;margin:110px auto 0;text-align:center;font-size:clamp(24px,3.6vw,40px);line-height:1.55;letter-spacing:-.035em;font-weight:500;
+  background:linear-gradient(180deg,#111 0%,#111 45%,#A3A39D 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ins{display:inline-flex;vertical-align:middle;align-items:center;gap:7px;background:#fff;border-radius:12px;padding:7px 11px;margin:0 6px;box-shadow:0 10px 24px -14px rgba(0,0,0,.35);font:500 12px/1 var(--mono);letter-spacing:0;color:var(--ink);-webkit-text-fill-color:var(--ink);rotate:-2deg}
+.ins.r{rotate:2deg}
+.ins i{width:8px;height:8px;border-radius:50%;display:inline-block}
+
+/* judges: real buttons inside the panel */
+.judgebtns{display:grid;gap:10px}
+.judgebtns form{margin:0}
+.judgebtns button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:12px;background:#fff;border:0;border-radius:16px;padding:14px 16px;cursor:pointer;text-align:left;box-shadow:0 1px 2px rgba(0,0,0,.05);transition:transform .15s ease,box-shadow .15s ease}
+.judgebtns button:hover{transform:translateY(-1px);box-shadow:0 12px 26px -16px rgba(0,0,0,.35)}
+.judgebtns .code{font:600 12px/1 var(--mono);padding:8px 9px;border-radius:9px;background:var(--panel);flex:none}
+.judgebtns .lbl{flex:1;font-weight:600;font-size:14.5px;letter-spacing:-.01em;min-width:0}
+.judgebtns .lbl small{display:block;font-weight:400;color:var(--muted);font-size:12.5px;margin-top:2px}
+.judgebtns .go{flex:none;color:var(--faint)}
+
+@media (max-width:760px){
+  .stepcard{grid-template-columns:1fr;border-radius:28px}
+  .stepcard .txt{padding:22px 18px 8px}
+  .stepcard .panel{min-height:0;padding:16px}
+}
 @media (max-width:640px){
   .wrap{padding:0 16px 70px}
-  .nav{top:8px;margin:8px 0 4px}
-  .nav-in{padding:6px 6px 6px 14px;gap:2px}
+  .guestbar{padding:0 16px}
+  .nav{top:10px;margin:10px 10px 0}
+  .nav-in{padding:5px 5px 5px 16px;gap:0}
   .nav a.link.opt{display:none}
   .nav a.link{padding:8px 8px;font-size:13px}
   .brand{font-size:12px;margin-right:6px}
-  h1{font-size:clamp(34px,9.5vw,46px)}
-  h2{font-size:24px;margin-top:34px}
-  .card{padding:20px 18px;border-radius:20px}
-  .step{padding:20px 18px;gap:14px;border-radius:20px}
+  h1{font-size:clamp(38px,11vw,52px)}
+  h2{font-size:30px;margin-top:48px}
+  .card{padding:22px 18px;border-radius:24px}
+  .step{padding:20px 18px;gap:14px;border-radius:24px}
   .kv{grid-template-columns:1fr;gap:2px 0}
   .kv dt{margin-top:10px}
-  .stat{padding:14px 14px 12px}
-  .stat b{font-size:26px}
-  .hero{padding:30px 0 6px}
+  .stat{padding:16px 16px 14px}
+  .stat b{font-size:27px}
+  .hero{padding:34px 0 6px}
+  .mhero{padding-top:52px}
+  .scene{height:350px;margin-top:20px}
+  .receipt{top:56%}
+  .f1{left:0;top:0}.f1 .cube{width:44px;height:44px;border-radius:13px}.f2{right:2%;top:0}.f2 .orb{width:34px;height:34px}.f3,.f4,.f5,.f6{display:none}
   .strip .when{display:none}
+  .statement{margin-top:70px}
   .g3,.g4{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 }
+@media (prefers-reduced-motion:reduce){.float{animation:none}button.card,.strip,.judgebtns button,.btn .arrow{transition:none}html{scroll-behavior:auto}}
 `;
 
 const INTEGRATION_LABEL: Record<string, string> = {
@@ -162,31 +261,35 @@ const INTEGRATION_LABEL: Record<string, string> = {
 export interface Chrome {
   email: string;
   integrations: Record<string, boolean>;
+  /** Looking around without signing in: read-only. */
+  guest?: boolean;
 }
+
+const REPO = "https://github.com/kaelah971/scout-ops-agent";
 
 function nav(c?: Chrome) {
   if (!c) {
-    return `<div class="nav"><div class="nav-in">
-      <span class="brand">SCOUT</span>
-      <a class="link" href="/start">Try it</a>
+    return `<nav class="nav" aria-label="Main"><div class="nav-in">
+      <a class="brand" href="/"><i></i>SCOUT</a>
       <a class="link opt" href="/#how">How it works</a>
-      <a class="link opt" href="https://github.com/kaelah971/scout-ops-agent">Source</a>
+      <a class="link" href="/#judges">For judges</a>
+      <a class="link opt" href="/start">Sandbox</a>
+      <a class="link opt" href="${REPO}">Source</a>
       <span class="spacer"></span>
       <a class="cta" href="/app">Open console</a>
-    </div></div>`;
+    </div></nav>`;
   }
-  return `<div class="nav"><div class="nav-in">
-    <span class="brand">SCOUT</span>
+  return `<nav class="nav" aria-label="Console"><div class="nav-in">
+    <a class="brand" href="/"><i></i>SCOUT</a>
     <a class="link" href="/app">Overview</a>
-    <a class="link" href="/app/agents">Agents</a>
     <a class="link" href="/app/incidents">Incidents</a>
+    <a class="link" href="/app/agents">Agents</a>
     <a class="link opt" href="/app/handlers">Handlers</a>
-    <a class="link opt" href="/app/connectors">Connectors</a>
     <a class="link opt" href="/app/policies">Policy</a>
-    <a class="link opt" href="/app/keys">Keys</a><a class="link opt" href="/app/retention">Retention</a><a class="link opt" href="/app/users">People</a>
+    ${c.guest ? "" : `<a class="link opt" href="/app/connectors">Connectors</a><a class="link opt" href="/app/keys">Keys</a><a class="link opt" href="/app/retention">Retention</a><a class="link opt" href="/app/users">People</a>`}
     <span class="spacer"></span>
-    <a class="cta" href="/logout">Sign out</a>
-  </div></div>`;
+    ${c.guest ? `<a class="cta" href="/login">Owner sign-in</a>` : `<a class="cta" href="/logout">Sign out</a>`}
+  </div></nav>`;
 }
 
 function shell(title: string, body: string, c?: Chrome) {
@@ -195,14 +298,18 @@ function shell(title: string, body: string, c?: Chrome) {
         .map(([k, on]) => `<span class="chip ${on ? "" : "off"}"><span class="dot"></span>${esc(INTEGRATION_LABEL[k] ?? k)}</span>`)
         .join("")}</div>`
     : "";
+  const guestbar = c?.guest
+    ? `<div class="guestbar"><div class="in"><span><b>You're looking around.</b> Everything here is live and read-only. Approving actions or changing rules is for the owner.</span><a class="btn small ghost" href="/#judges">Take the 2-minute tour</a></div></div>`
+    : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · SCOUT</title>
-<meta name="description" content="SCOUT is a reliability layer for AI agents: it decides whether a retry is safe, acts only through registered handlers, and keeps the evidence.">
+<meta name="description" content="SCOUT watches over your AI agents. When one fails, it decides whether trying again is safe, acts only when it is, and keeps the receipt.">
 <style>${CSS}</style></head><body>
 ${nav(c)}
+${guestbar}
 ${chips}
-<div class="wrap">${body}</div></body></html>`;
+<main class="wrap">${body}</main></body></html>`;
 }
 
 const fmt = (ms: number | null) => {
@@ -216,69 +323,170 @@ const fmt = (ms: number | null) => {
 const when = (t: unknown) => (t ? new Date(String(t)).toISOString().slice(5, 16).replace("T", " ") : "—");
 const pill = (s: string) => `<span class="pill s-${esc(s)}">${esc(String(s).replace(/_/g, " "))}</span>`;
 
-export function landingPage(opts: { incidents: number; recovered: number; blocked: number; waiting: number; agents: number }) {
-  const step = (n: number, t: string, d: string) =>
-    `<div class="step"><div class="num">${n}</div><div><h3>${t}</h3><p class="sectionnote" style="margin:0">${d}</p></div></div>`;
+type Target = { url: string; label: string; why: string };
+
+const TARGET_HINT: Record<string, string> = {
+  "200": "Nothing breaks. SCOUT just records the run.",
+  "403": "A permissions error. Watch it refuse to retry.",
+  "503": "A service is down. Watch it retry, then stop.",
+};
+
+/** The three real failures, as buttons. Each one makes a real HTTPS request. */
+function tryButtons(targets: Target[]) {
+  return `<div class="judgebtns">${targets
+    .map(
+      (t) => `<form method="post" action="/start/try"><input type="hidden" name="url" value="${esc(t.url)}">
+      <button type="submit"><span class="code">${esc(t.why)}</span><span class="lbl">${esc(t.label)}<small>${esc(TARGET_HINT[t.why] ?? t.url)}</small></span><span class="go" aria-hidden="true">→</span></button></form>`,
+    )
+    .join("")}</div>`;
+}
+
+const stepcard = (n: number, title: string, text: string, panel: string, extra = "") =>
+  `<article class="stepcard"><div class="txt"><span class="num">${n}</span><h3>${title}</h3><p>${text}</p>${extra}</div><div class="panel">${panel}</div></article>`;
+
+export function landingPage(opts: {
+  incidents: number;
+  recovered: number;
+  blocked: number;
+  waiting: number;
+  agents: number;
+  targets?: Target[];
+  latestIncidentId?: string | null;
+  guestConsole?: boolean;
+}) {
+  const targets = opts.targets ?? [];
+  const receiptLink = opts.latestIncidentId ? `/app/evidence/${esc(opts.latestIncidentId)}` : "/app/incidents";
   return shell(
-    "Reliability for agents",
-    `<section class="hero">
-  <span class="chip"><span class="dot"></span>Live on a Fly Sprite</span>
-  <h1 style="margin-top:18px">SCOUT decides<br>whether a retry is <span class="serif">safe</span>.</h1>
-  <p class="lede">A reliability layer that sits beside your agents on <b>Fly Sprites</b>. When a step fails it records what happened, decides with deterministic rules, executes only registered handlers, verifies the result, and keeps the evidence.</p>
-  <div class="row hero-cta">
-    <a class="btn" href="/start">Watch a real request</a>
-    <a class="btn ghost" href="/app">Open the console</a>
+    "Your agents, made safe to retry",
+    `<section class="mhero">
+  <span class="chip"><span class="dot"></span>Live now on a Fly Sprite</span>
+  <h1>When an agent fails, retry <span class="serif">safely</span>.</h1>
+  <p class="lede">SCOUT watches over your AI agents. When one breaks halfway through a job, it works out whether trying again is safe, does it only if it is, and keeps the receipt.</p>
+  <div class="row">
+    <a class="btn" href="#judges">Try it in 2 minutes <span class="arrow">→</span></a>
+    <a class="btn ghost" href="/app">Look inside the console</a>
+  </div>
+  <div class="stackline">
+    <div class="faces" aria-hidden="true"><span style="background:#7C3AED">F</span><span style="background:#111">P</span><span style="background:#2DA44E">G</span><span style="background:#00A3A3">N</span><span style="background:#0061D5">B</span></div>
+    <span>Built on <b>Fly Sprites</b><br>with Pinecone, GitHub, Neon and Box</span>
   </div>
 </section>
 
-<div class="grid g4" style="margin:34px 0 0">
-  <div class="stat"><b>${opts.agents}</b><span>agents</span></div>
-  <div class="stat"><b>${opts.incidents}</b><span>incidents</span></div>
-  <div class="stat"><b>${opts.recovered}</b><span>resolved safely</span></div>
-  <div class="stat"><b>${opts.waiting}</b><span>awaiting you</span></div>
+<div class="scene" aria-hidden="true">
+  <div class="float f1"><div class="cube"></div></div>
+  <div class="float f2"><div class="orb"></div></div>
+  <div class="float f3"><span class="sticker"><i style="background:#A9BCC8"></i>403 · blocked</span></div>
+  <div class="float f4"><span class="sticker"><i style="background:#9FCB8C"></i>503 · recovered</span></div>
+  <div class="float f5"><span class="sticker"><i style="background:#E8A98C"></i>waiting for you</span></div>
+  <div class="float f6"><div class="cube" style="width:38px;height:38px;border-radius:11px"></div></div>
+  <div class="receipt">
+    <div class="top"><span class="op">payments.charge</span><span class="pill d-VERIFY_FIRST">verify first</span></div>
+    <div class="line"><span>What happened</span><b>timed out after 30s</b></div>
+    <div class="line"><span>Did it charge?</span><b>asked the provider: yes, once</b></div>
+    <div class="line"><span>Retried?</span><b>no</b></div>
+    <div class="verdict"><strong>SCOUT's call</strong>The charge already went through. Trying again would bill the customer twice, so nothing was repeated.</div>
+  </div>
 </div>
 
-<h2 id="how">How it <span class="serif">works</span></h2>
-<p class="sectionnote">Eight steps, one order. Nothing skips the policy.</p>
-<div class="grid" style="gap:10px">
-  ${step(1, "Record", "Every run and step, persisted before we acknowledge it, deduplicated, secrets redacted.")}
-  ${step(2, "Diagnose", "Observed facts kept separate from hypotheses. Fixed rules, no model guessing.")}
-  ${step(3, "Decide", "AUTO_RETRY, VERIFY_FIRST, REQUIRE_APPROVAL or BLOCK — from the handler's contract, not the agent's claim.")}
-  ${step(4, "Act and verify", "One registered handler, one action id. An independent read decides whether it counts as recovered.")}
-</div>
+<p class="statement">Your agent hits an error <span class="ins"><i style="background:#E8A98C"></i>504 timeout</span> and doesn't know if the job went through. SCOUT checks <span class="ins r"><i style="background:#E8CE7A"></i>verify first</span> before anything runs twice, and writes down why <span class="ins"><i style="background:#9FCB8C"></i>receipt.md</span></p>
 
-<h2>What it will <span class="serif">not</span> do</h2>
-<div class="card" style="margin-top:14px">
-  <ul class="plain">
-    <li><b>Retry a payment that may already have landed.</b> It checks the ledger first, and does not repeat the charge.</li>
-    <li><b>Execute on a model's advice.</b> A model answer, a memory hit, a log line or an error message can only make it more cautious.</li>
-    <li><b>Call an incident recovered</b> until an independent verification agrees.</li>
-    <li><b>Claim an integration is working</b> when it is not. Unconfigured providers show as off and store <span class="mono">unavailable</span>.</li>
-  </ul>
-</div>
+<section id="how" class="center">
+  <h2 style="margin-top:110px">How it <span class="serif">works</span></h2>
+  <p class="sectionnote">Four steps, every time, in this order. Nothing skips the rules.</p>
+  <div class="steps">
+    ${stepcard(
+      1,
+      "Your agent reports in",
+      "Add a few lines to your agent, or send plain HTTP. Every step it takes is written down, with passwords and card numbers stripped out first.",
+      `<div class="logline"><span class="t">09:41:02</span><b>run started</b></div>
+       <div class="logline"><span class="t">09:41:03</span><b>build cart</b><span class="pill s-completed">done</span></div>
+       <div class="logline"><span class="t">09:41:33</span><b>charge card</b><span class="pill s-failed">timed out</span></div>`,
+    )}
+    ${stepcard(
+      2,
+      "SCOUT makes the call",
+      "Fixed rules decide, not a chatbot. Can this be retried? Might it already have happened? Does a person need to say yes? Error messages can't talk it into anything.",
+      `<div class="decisions"><span>RETRY</span><span class="on">VERIFY FIRST</span><span>ASK A PERSON</span><span>BLOCK</span></div>
+       <div class="bubble">A payment timed out. It may have gone through, so <b>check before repeating</b>.</div>`,
+    )}
+    ${stepcard(
+      3,
+      "It acts only when it's safe",
+      "Only actions you've approved in advance can run. Anything risky waits for a person. Afterwards SCOUT checks the result itself instead of taking the agent's word.",
+      `<div class="bubble">Ask the payment provider about order <span class="mono">ord_8812</span></div>
+       <div class="bubble me">1 charge found · £42.99</div>
+       <div class="bubble">Already paid. Not retrying. ✓</div>`,
+    )}
+    ${stepcard(
+      4,
+      "You get the receipt",
+      "Every decision becomes an evidence report: what failed, what SCOUT decided, why, and what it checked. Download it, or find it filed in Box and GitHub.",
+      `<div class="doc"><div class="h">Evidence passport</div>
+       <b>Outcome</b> resolved, no retry<br><b>Decision</b> VERIFY_FIRST · risk high<br><b>Why</b> payment may have landed<br><b>Checked</b> provider ledger → 1 charge</div>`,
+    )}
+  </div>
+</section>
+
+<section id="judges" class="center">
+  <h2 style="margin-top:110px">Judge it in <span class="serif">two minutes</span></h2>
+  <p class="sectionnote">No sign-up and no keys. Everything below hits the live service running on a Fly Sprite right now.</p>
+  <div class="steps">
+    ${stepcard(
+      1,
+      "Break something on purpose",
+      "Pick one. SCOUT makes a real web request, and when it fails you'll see exactly what it decided and why. The 403 is the quickest.",
+      tryButtons(targets),
+    )}
+    ${stepcard(
+      2,
+      "Read the verdict",
+      "You land on a page for that one run: the decision, the reasons in plain words, and every retry it actually made. Nothing is staged.",
+      `<div class="doc"><div class="h">BLOCK.</div><b>Why</b> permission error (403): retrying can't fix missing access<br><b>Attempts</b> none<br><b>Status</b> blocked</div>`,
+    )}
+    ${stepcard(
+      3,
+      "Walk through the console",
+      "The same screen the owner uses, in read-only mode: every incident, every decision, the rules, and what it's allowed to do.",
+      `<div class="logline"><b>Overview</b><span class="pill">${opts.incidents} incidents</span></div>
+       <div class="logline"><b>Resolved safely</b><span class="pill s-recovered">${opts.recovered}</span></div>
+       <div class="logline"><b>Blocked</b><span class="pill s-blocked">${opts.blocked}</span></div>
+       <div class="logline"><b>Waiting for a person</b><span class="pill s-awaiting_approval">${opts.waiting}</span></div>`,
+      `<div class="row"><a class="btn small" href="/app">Open the console <span class="arrow">→</span></a></div>`,
+    )}
+    ${stepcard(
+      4,
+      "Check the receipt",
+      "Open the evidence report for the latest incident. It's the record you'd hand to a customer or a teammate.",
+      `<div class="doc"><div class="h">scout-evidence.md</div><b>Failure</b> what broke, when<br><b>Decision</b> and every reason<br><b>Actions</b> what ran, what was checked<br><b>Limits</b> what SCOUT couldn't see</div>`,
+      `<div class="row"><a class="btn small" href="${receiptLink}">Open the latest receipt <span class="arrow">→</span></a></div>`,
+    )}
+  </div>
+</section>
 
 <footer class="foot">
-  <span>Fly Sprites · Postgres on Neon</span>
-  <a href="/start">Try it</a>
-  <a href="https://github.com/kaelah971/scout-ops-agent">Source</a>
+  <span>SCOUT · runs on Fly Sprites</span>
+  <a href="/start">Sandbox</a>
   <a href="/app">Console</a>
+  <a href="${REPO}">Source</a>
 </footer>`,
   );
 }
 
-export function loginPage(msg?: string) {
+export function loginPage(msg?: string, guestConsole = true) {
   return shell(
-    "Sign in",
-    `<section class="hero" style="max-width:460px;margin:0 auto;text-align:center">
-  <span class="chip"><span class="dot"></span>Operator access</span>
-  <h1 style="margin-top:18px;font-size:44px">Sign <span class="serif">in</span></h1>
-  <p class="lede" style="margin:0 auto 22px">Paste the operator token from the service environment (<span class="mono">SCOUT_ADMIN_TOKEN</span>).</p>
-  <form method="post" action="/login" class="stack" style="text-align:left">
-    <div><label class="f" for="token">Operator token</label>
-    <input id="token" type="password" name="token" placeholder="ad_…" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
-    <button class="btn" type="submit" style="justify-content:center">Sign in</button>
+    "Owner sign-in",
+    `<section class="mhero" style="max-width:480px;margin:0 auto">
+  <span class="chip"><span class="dot"></span>For the person who runs this SCOUT</span>
+  <h1 style="font-size:clamp(40px,8vw,58px)">Owner <span class="serif">sign-in</span></h1>
+  <p class="lede">You only need this to approve actions or change the rules.${guestConsole ? " To look around, you don't need to sign in at all." : ""}</p>
+  ${guestConsole ? `<div class="row" style="margin-top:22px"><a class="btn" href="/app">Look around without signing in <span class="arrow">→</span></a></div>` : ""}
+  <form method="post" action="/login" class="stack card" style="text-align:left;margin-top:30px">
+    <div><label class="f" for="token">Access key</label>
+    <input id="token" type="password" name="token" placeholder="Paste your access key" autocomplete="current-password" autocapitalize="off" spellcheck="false" required></div>
+    <button class="btn" type="submit">Sign in</button>
+    <p class="mono" style="margin:0">The owner's key is set when SCOUT is deployed. Teammates get their own key from the owner, under People.</p>
   </form>
-  ${msg ? `<p class="note err" style="margin-top:16px;text-align:left">${esc(msg)}</p>` : ""}
+  ${msg ? `<p class="note err" style="margin-top:16px;text-align:left" role="alert">${esc(msg)}</p>` : ""}
 </section>`,
   );
 }
@@ -294,9 +502,9 @@ export function overviewPage(c: Chrome, d: { counts: Record<string, number>; inc
     .join("");
   return shell(
     "Overview",
-    `<section class="hero" style="padding-top:34px"><span class="kicker">Console</span>
+    `<section class="hero" style="padding-top:40px"><span class="kicker">Overview</span>
 <h1>What your agents <span class="serif">ran into</span>.</h1>
-<p class="lede">Every failure becomes an incident with a decision, an action and a receipt.</p></section>
+<p class="lede">Every time an agent hits an error, it shows up here with what SCOUT decided, what it did, and the receipt.</p></section>
 <div class="grid g4" style="margin:26px 0 0">
   <div class="stat"><b>${d.counts.agents ?? 0}</b><span>agents</span></div>
   <div class="stat"><b>${d.counts.runs ?? 0}</b><span>runs</span></div>
@@ -491,14 +699,14 @@ ${i.diagnosis ? `<h2>Diagnosis</h2><div class="card"><ul class="plain">
 <h2>Attempts</h2>
 <div class="card">${attempts ? `<ul class="plain">${attempts}</ul>` : `<p class="sectionnote" style="margin:0">Nothing executed.</p>`}</div>
 
-${canApprove ? approvalForm(i.id, last) : ""}
+${canApprove ? (c.guest ? `<h2>Waiting for <span class="serif">the owner</span></h2><div class="card sunken"><p class="sectionnote" style="margin:0">This action is risky enough that SCOUT will not run it without a person saying yes. The owner approves or rejects it here, and the approval only works for this exact action, once.</p></div>` : approvalForm(i.id, last)) : ""}
 
 <div class="row" style="margin-top:26px">
   <a class="btn ghost" href="/app/evidence/${esc(i.id)}">Evidence Passport</a>
   <a class="btn ghost" href="/v1/incidents/${esc(i.id)}/passport">JSON</a>
-  <form class="inline" method="post" action="/app/incidents/${esc(i.id)}/erase" onsubmit="return confirm('Erase this incident and its vector? The audit keeps only a tombstone.')">
+${c.guest ? "" : `  <form class="inline" method="post" action="/app/incidents/${esc(i.id)}/erase" onsubmit="return confirm('Erase this incident and its vector? The audit keeps only a tombstone.')">
     <button class="btn ghost" type="submit">Erase</button>
-  </form>
+  </form>`}
 </div>`,
     c,
   );
@@ -649,61 +857,66 @@ export function evidencePage(c: Chrome, markdown: string, id: string) {
 }
 
 export function startPage(opts: { targets: { url: string; label: string; why: string }[]; error?: string }) {
-  const choices = opts.targets
-    .map(
-      (t) => `<form method="post" action="/start/try" style="margin:0">
-      <input type="hidden" name="url" value="${esc(t.url)}">
-      <button class="card" type="submit" style="width:100%;text-align:left;border:0;cursor:pointer">
-        <div class="kicker">${esc(t.why)}</div>
-        <h3>${esc(t.label)}</h3>
-        <div class="mono">${esc(t.url)}</div>
-      </button></form>`,
-    )
-    .join("");
   return shell(
-    "Watch a real request",
-    `<section class="hero">
-  <span class="chip"><span class="dot"></span>No signup · real requests</span>
-  <h1 style="margin-top:18px">Watch SCOUT handle<br>a real <span class="serif">failure</span>.</h1>
-  <p class="lede">Pick an endpoint. SCOUT performs a real HTTPS request, records the run, and when it fails decides whether recovery is safe — then shows you the receipt.</p>
+    "Sandbox",
+    `<section class="mhero">
+  <span class="chip"><span class="dot"></span>No sign-up · real requests</span>
+  <h1>Watch SCOUT handle a real <span class="serif">failure</span>.</h1>
+  <p class="lede">Pick one. SCOUT makes a real web request, writes down what happened, and if it fails, decides whether trying again is safe. Then it shows you why.</p>
 </section>
-<div class="grid g3" style="margin-top:26px">${choices}</div>
-<form method="post" action="/start/try" class="card" style="margin-top:12px">
-  <label class="f" for="u">Or paste an https URL</label>
-  <div class="row"><input id="u" type="text" name="url" placeholder="https://your-api.example/health" autocapitalize="off" spellcheck="false" style="flex:1;min-width:220px">
-  <button class="btn" type="submit">Check it</button></div>
-</form>
-${opts.error ? `<p class="note err" style="margin-top:12px">${esc(opts.error)}</p>` : ""}
-<h2>What you'll <span class="serif">see</span></h2>
-<div class="grid g3">
-  <div class="card"><h3>200</h3><p class="sectionnote" style="margin:0">Run completes and is recorded. Nothing to repair.</p></div>
-  <div class="card"><h3>403</h3><p class="sectionnote" style="margin:0">Blocked, with zero attempts. Retrying cannot fix permissions.</p></div>
-  <div class="card"><h3>503</h3><p class="sectionnote" style="margin:0">Retried for real, then escalated to a human instead of looping.</p></div>
-</div>
-<p class="sectionnote" style="margin-top:16px">Only allowlisted hosts can be re-requested during recovery (<span class="mono">SCOUT_READ_HOSTS</span>). Anything else is checked once and then refused — visibly, not silently.</p>`,
+${opts.error ? `<p class="note err" style="margin:26px auto 0;max-width:640px" role="alert">${esc(opts.error)}</p>` : ""}
+<div style="max-width:640px;margin:34px auto 0">
+  ${tryButtons(opts.targets)}
+  <form method="post" action="/start/try" class="card" style="margin-top:12px">
+    <label class="f" for="u">Or try your own https address</label>
+    <div class="row"><input id="u" type="text" name="url" placeholder="https://your-api.example/health" autocapitalize="off" spellcheck="false" style="flex:1;min-width:200px">
+    <button class="btn" type="submit">Check it</button></div>
+  </form>
+  <p class="sectionnote" style="margin-top:16px">SCOUT only retries addresses on its allowlist. Anything else is checked once, then SCOUT refuses to repeat it and tells you so.</p>
+</div>`,
   );
 }
 
-export function sharedRunPage(d: { run: any; steps: any[]; incident: any; proposal: any; attempts: any[] }) {
+export function sharedRunPage(d: { run: any; steps: any[]; incident: any; proposal: any; attempts: any[]; guestConsole?: boolean }) {
+  const outcome: string = d.incident ? (d.proposal?.outcome ?? "pending") : "COMPLETED";
+  const headline: Record<string, string> = {
+    BLOCK: `Blocked, <span class="serif">on purpose</span>.`,
+    AUTO_RETRY: `Retried, <span class="serif">carefully</span>.`,
+    VERIFY_FIRST: `Checked <span class="serif">first</span>.`,
+    REQUIRE_APPROVAL: `Waiting for a <span class="serif">person</span>.`,
+    COMPLETED: `Nothing <span class="serif">broke</span>.`,
+    pending: `Still <span class="serif">deciding</span>.`,
+  };
+  const plain: Record<string, string> = {
+    BLOCK: "SCOUT refused to retry, because trying again could not have fixed this.",
+    AUTO_RETRY: "It was safe to try again, so SCOUT did, a limited number of times, and checked the result.",
+    VERIFY_FIRST: "The action may already have happened, so SCOUT checked before repeating anything.",
+    REQUIRE_APPROVAL: "SCOUT tried what it safely could, then stopped and handed it to a person instead of looping forever.",
+    COMPLETED: "The request worked, so the run was recorded and there was nothing to repair.",
+    pending: "Refresh in a moment.",
+  };
   const rows = d.steps
-    .map((s) => `<tr><td class="mono">${s.sequence}</td><td><b>${esc(s.name)}</b></td><td>${pill(s.status)}</td><td class="mono">${esc(String(s.tool ?? ""))}</td></tr>`)
+    .map((s) => `<div class="logline"><span class="t">#${esc(s.sequence)}</span><b>${esc(s.name)}</b>${pill(s.status)}</div>`)
     .join("");
   const attempts = d.attempts
-    .map((a: any) => `<li><span class="mono">${esc(a.kind)}</span> → ${esc(a.result)}${a.detail ? ` — ${esc(a.detail)}` : ""}</li>`)
+    .map((a: any) => `<div class="logline"><span class="t">${esc(a.kind)}</span><b>${esc(a.result)}</b><span class="mono" style="margin-left:auto">${esc(a.detail ?? "")}</span></div>`)
     .join("");
   return shell(
     "Run result",
-    `<section class="hero" style="padding-top:34px">
-  <span class="kicker">Result</span>
-  <h1 style="font-size:clamp(30px,4.6vw,46px)">${d.incident ? esc(d.proposal?.outcome ?? "pending") : "Completed"}<span class="serif">${d.incident ? "." : ""}</span></h1>
-  <div class="row" style="margin-top:10px">${pill(d.run.status)}${d.incident ? pill(d.incident.status) : ""}<span class="mono">${esc(d.steps[0]?.evidence?.operation?.service ?? "")}</span></div>
+    `<section class="mhero" style="padding-top:60px">
+  <span class="pill d-${esc(outcome)}">${esc(outcome.replace(/_/g, " "))}</span>
+  <h1>${headline[outcome] ?? esc(outcome)}</h1>
+  <p class="lede">${plain[outcome] ?? ""}</p>
 </section>
-${d.incident && d.proposal ? `<h2>Why</h2><div class="card"><ul class="plain">${(d.proposal.reasons ?? []).map((r: string) => `<li>${esc(r)}</li>`).join("")}</ul></div>` : `<p class="note" style="margin-top:20px">Nothing failed, so there was nothing to recover.</p>`}
-<h2>Attempts</h2>
-<div class="card">${attempts ? `<ul class="plain">${attempts}</ul>` : `<p class="sectionnote" style="margin:0">No recovery was attempted.</p>`}</div>
-<h2>Steps</h2>
-<div class="tablewrap"><table><thead><tr><th>#</th><th>Step</th><th>Status</th><th>Service</th></tr></thead><tbody>${rows}</tbody></table></div>
-<p class="sectionnote" style="margin-top:18px">This page is public and tied to this run only. The console, other runs and every credential stay behind the operator token.</p>`,
+<div style="max-width:720px;margin:36px auto 0;display:grid;gap:14px">
+  ${d.incident && d.proposal ? `<div class="card"><span class="kicker">Why SCOUT decided this</span><ul class="plain">${(d.proposal.reasons ?? []).map((r: string) => `<li>${esc(r)}</li>`).join("")}</ul></div>` : ""}
+  <div class="card"><span class="kicker">What it tried</span>${attempts ? `<div style="display:grid;gap:8px">${attempts}</div>` : `<p class="sectionnote" style="margin:0">Nothing. No retry was attempted.</p>`}</div>
+  <div class="card"><span class="kicker">The run, step by step</span><div style="display:grid;gap:8px">${rows}</div></div>
+  <div class="row" style="justify-content:center;margin-top:10px">
+    ${d.incident && d.guestConsole !== false ? `<a class="btn" href="/app/incidents/${esc(d.incident.id)}">See it in the console <span class="arrow">→</span></a><a class="btn ghost" href="/app/evidence/${esc(d.incident.id)}">Read the receipt</a>` : ""}
+    <a class="btn ghost" href="/#judges">Try another</a>
+  </div>
+</div>`,
   );
 }
 
