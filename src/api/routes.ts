@@ -16,6 +16,7 @@ import { listGatewayConnectors } from "../adapters/gateway.ts";
 import { simulatePolicy } from "../policy-sim.ts";
 import { planRetention, applyRetention, eraseIncident, DEFAULT_RETENTION_DAYS } from "../retention.ts";
 import { computeMetrics } from "../metrics.ts";
+import { otlpToEvents } from "../otlp.ts";
 import { activePolicy, policyHistory, publishPolicy, revertPolicy, validateRules } from "../policy-store.ts";
 import { principalForToken, createUser, listUsers, setUserDisabled, roleAtLeast, ROLES, type Principal, type Role } from "./users.ts";
 import { audit } from "../db/audit.ts";
@@ -214,6 +215,32 @@ export function createApp(deps: AppDeps) {
     // A grouped sighting does not get its own decision: the head already has one.
     if (r.incident_id && !r.duplicate && !r.grouped_into) void enqueue(r.incident_id);
     return c.json({ ok: true, duplicate: r.duplicate, event_id: r.event_id, incident_id: r.incident_id });
+  });
+
+  // OpenTelemetry ingress: the same pipeline, without asking anyone to adopt our SDK.
+  app.post("/v1/otlp", projectAuth, async (c) => {
+    let payload: unknown;
+    try {
+      payload = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid JSON" }, 400);
+    }
+    const mapped = otlpToEvents(payload);
+    if (mapped.accepted === 0) return c.json({ accepted: 0, dropped: mapped.dropped, errors: mapped.errors }, 400);
+
+    let duplicates = 0;
+    const incidents: string[] = [];
+    for (const event of mapped.events) {
+      const r = await ingest(db, c.get("projectId"), event);
+      if (!r.ok) {
+        mapped.errors.push(r.error);
+        continue;
+      }
+      if (r.duplicate) duplicates++;
+      if (r.incident_id) incidents.push(r.incident_id);
+      if (r.incident_id && !r.duplicate && !r.grouped_into) void enqueue(r.incident_id);
+    }
+    return c.json({ accepted: mapped.accepted, duplicates, incidents: [...new Set(incidents)], dropped: mapped.dropped, errors: mapped.errors });
   });
 
   // The agent's own view of the verdict: no diagnosis, no evidence, no policy internals.
