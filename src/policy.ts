@@ -33,6 +33,8 @@ export interface PolicyInput {
   handler: HandlerContract | null;
   attempts_so_far: number;
   assessment: Assessment | null;
+  /** Whether the agent supplied a key the provider can deduplicate on. */
+  has_idempotency_key?: boolean;
   rules?: Partial<PolicyRules>;
 }
 
@@ -40,12 +42,18 @@ export interface PolicyRules {
   max_auto_retries: number;
   min_confidence_for_auto: number;
   high_risk_side_effects: SideEffect[];
+  /** Side effects that cannot be attempted safely without a provider idempotency key. */
+  require_idempotency_key_for: SideEffect[];
 }
 
 export const DEFAULT_RULES: PolicyRules = {
   max_auto_retries: 3,
   min_confidence_for_auto: 0.5,
   high_risk_side_effects: ["payment", "message", "destructive"],
+  // An independent read is not a substitute for a key: a lookup can race a slow write, so
+  // "not found" right after a timeout is not proof of absence. Without a key there is no
+  // way to repeat the call safely, so the operation fails closed instead.
+  require_idempotency_key_for: ["payment", "message"],
 };
 
 export interface Decision {
@@ -115,6 +123,13 @@ export function evaluate(input: PolicyInput): Decision {
     reasons.push("Permission error (401/403): retrying cannot fix missing authorization.");
     return done("BLOCK");
   }
+  if (rules.require_idempotency_key_for.includes(side_effect) && !input.has_idempotency_key) {
+    reasons.push(
+      `No idempotency key on a ${side_effect} operation. A retry could repeat it and the provider cannot deduplicate, so nothing is attempted. Send the step with an idempotency key.`,
+    );
+    return done("BLOCK");
+  }
+
   if (errClass === "validation" || errClass === "not_found") {
     reasons.push(`Non-transient error (${errClass}): needs an input or code change, not a retry.`);
     return done("BLOCK");

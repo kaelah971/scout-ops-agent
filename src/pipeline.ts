@@ -24,6 +24,8 @@ export interface PipelineDeps {
   adapters: Adapters;
   sleep?: (ms: number) => Promise<void>;
   backoffBaseMs?: number;
+  /** Pauses before re-reading a negative verification. Empty in tests. */
+  reconcileDelaysMs?: number[];
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -193,6 +195,7 @@ export async function processIncident(deps: PipelineDeps, incidentId: string, op
     handler: handler?.contract ?? null,
     attempts_so_far: 0,
     assessment,
+    has_idempotency_key: !!payload.idempotency_key,
     rules: policy.rules,
   });
   decision.policy_version = policy.version;
@@ -332,6 +335,7 @@ async function autoRetry(deps: PipelineDeps, projectId: string, incidentId: stri
     handler: h.contract,
     attempts_so_far: livePolicy.rules.max_auto_retries,
     assessment: null,
+    has_idempotency_key: !!payload.idempotency_key,
     rules: livePolicy.rules,
   });
   next.policy_version = livePolicy.version;
@@ -345,8 +349,21 @@ async function verifyFirst(deps: PipelineDeps, projectId: string, incidentId: st
   const { db } = deps;
   await db.query("update proposals set status = 'verifying' where id = $1", [proposalId]);
   await setIncident(db, incidentId, { status: "verifying", severity: d.risk });
-  const v = await runVerify(db, proposalId, h, payload, "pre");
+  let v = await runVerify(db, proposalId, h, payload, "pre");
   await audit(db, projectId, "scout", "verify_first.result", incidentId, { state: v.result, detail: v.detail });
+
+  // A lookup can race a slow write: "not found" right after a timeout is not proof that
+  // nothing happened. For a high-risk side effect, read again after a pause before deciding.
+  if (v.result !== "completed" && d.risk === "high") {
+    const delays = deps.reconcileDelaysMs ?? [1500, 3000];
+    for (const [i, delay] of delays.entries()) {
+      await (deps.sleep ?? defaultSleep)(delay);
+      v = await runVerify(db, proposalId, h, payload, `recheck-${i}`);
+      await audit(db, projectId, "scout", "verify.recheck", incidentId, { attempt: i + 1, state: v.result, detail: v.detail });
+      if (v.result === "completed") break;
+    }
+  }
+
   if (v.result === "completed") {
     await db.query("update proposals set status = 'done' where id = $1", [proposalId]);
     await setIncident(db, incidentId, { status: "resolved_no_retry" });
@@ -354,7 +371,11 @@ async function verifyFirst(deps: PipelineDeps, projectId: string, incidentId: st
     return;
   }
   await db.query("update proposals set status = 'superseded' where id = $1", [proposalId]);
-  const next = await createProposal(db, incidentId, h, { ...d, outcome: "REQUIRE_APPROVAL", reasons: [...d.reasons, `Verification result: ${v.result}. ${v.detail}`] }, payload);
+  const note =
+    v.result === "not_completed"
+      ? `Verification saw no record (${v.detail}) after re-reading. Absence right after a timeout is not proof, so this needs a human and an idempotency key before anything is repeated.`
+      : `Verification result: ${v.result}. ${v.detail}`;
+  const next = await createProposal(db, incidentId, h, { ...d, outcome: "REQUIRE_APPROVAL", reasons: [...d.reasons, note] }, payload);
   await awaitApproval(db, incidentId, next, d.risk);
   const built = await buildContext(db, incidentId);
   if (built) await raiseTicket(deps, projectId, incidentId, built.ctx, h, d);
@@ -445,6 +466,12 @@ export async function decideApproval(
   const h = p.handler_id ? registry.byId(p.handler_id) : null;
   if (!h) return reject(409, "no registered handler for this proposal; nothing to execute");
   const payload = asJson<{ payload: HandlerPayload }>(p.payload).payload;
+
+  // Belt and braces: even with a human's yes, a payment with no key cannot be repeated
+  // safely, because the provider has nothing to deduplicate on.
+  if (policy.rules.require_idempotency_key_for.includes(h.contract.side_effect) && !payload.idempotency_key) {
+    return reject(409, `no idempotency key for a ${h.contract.side_effect} operation; the provider cannot deduplicate a repeat`);
+  }
 
   await db.query("update proposals set status = 'executing' where id = $1", [p.id]);
   await setIncident(db, args.incidentId, { status: "recovering" });

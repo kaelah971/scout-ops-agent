@@ -91,6 +91,7 @@ export async function simulatePolicy(
       // current attempt count would make every incident whose retries already happened look
       // like it had exhausted its budget, which is a false positive.
       attempts_so_far: 0,
+      has_idempotency_key: !!event.operation?.idempotency_key,
       assessment,
       rules: opts.rules,
     });

@@ -11,7 +11,7 @@ let registry: HandlerRegistry;
 
 async function seed(opts: {
   eventId: string;
-  operation: { name: string; idempotent: boolean; side_effect: string };
+  operation: { name: string; idempotent: boolean; side_effect: string; idempotency_key?: string };
   error: { class: string; http_status?: number };
   outcome: string;
   assessment?: any;
@@ -85,7 +85,7 @@ afterEach(async () => {
 
 test("simulate: an identical rule set reproduces every recorded decision", async () => {
   await seed({ eventId: "e1", operation: { name: "http.read", idempotent: true, side_effect: "read" }, error: { class: "http_5xx", http_status: 503 }, outcome: "AUTO_RETRY" });
-  await seed({ eventId: "e2", operation: { name: "payments.charge", idempotent: false, side_effect: "payment" }, error: { class: "timeout", http_status: 504 }, outcome: "VERIFY_FIRST" });
+  await seed({ eventId: "e2", operation: { name: "payments.charge", idempotent: false, side_effect: "payment", idempotency_key: "order-1" }, error: { class: "timeout", http_status: 504 }, outcome: "VERIFY_FIRST" });
   const sim = await simulatePolicy(db, registry, {});
   assert.equal(sim.evaluated, 2);
   assert.equal(sim.changed, 0);
@@ -103,7 +103,7 @@ test("simulate: killing the retry budget makes the 503 stricter, and says why", 
 });
 
 test("simulate: removing a side effect from the high-risk list is reported as looser", async () => {
-  await seed({ eventId: "e3", operation: { name: "payments.charge", idempotent: false, side_effect: "payment" }, error: { class: "timeout", http_status: 504 }, outcome: "REQUIRE_APPROVAL" });
+  await seed({ eventId: "e3", operation: { name: "payments.charge", idempotent: false, side_effect: "payment", idempotency_key: "order-2" }, error: { class: "timeout", http_status: 504 }, outcome: "REQUIRE_APPROVAL" });
   const sim = await simulatePolicy(db, registry, { rules: { high_risk_side_effects: ["message", "destructive"] } });
   assert.equal(sim.looser, 1);
   assert.equal(sim.changes[0].simulated, "VERIFY_FIRST");
@@ -147,4 +147,13 @@ test("simulate: an escalation after verification is not reported as a rule chang
   );
   const sim = await simulatePolicy(db, registry, {});
   assert.equal(sim.changed, 0, "escalation must not be mistaken for a policy difference");
+});
+
+test("simulate: a payment recorded without an idempotency key now replays as BLOCK", async () => {
+  await seed({ eventId: "e7", operation: { name: "payments.charge", idempotent: false, side_effect: "payment" }, error: { class: "timeout", http_status: 504 }, outcome: "VERIFY_FIRST" });
+  const sim = await simulatePolicy(db, registry, {});
+  assert.equal(sim.changed, 1);
+  assert.equal(sim.changes[0].simulated, "BLOCK");
+  assert.equal(sim.changes[0].direction, "stricter");
+  assert.match(sim.changes[0].why, /idempotency key/i);
 });

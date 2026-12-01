@@ -48,6 +48,7 @@ for (const error of ERRORS) {
         handler: contract(effect, true, true),
         attempts_so_far: 0,
         assessment: null,
+        has_idempotency_key: true,
       });
       assert.equal(d.outcome, want);
       assert.equal(d.policy_version, POLICY_VERSION);
@@ -64,6 +65,7 @@ for (const error of ["http_5xx", "timeout", "rate_limit"] as ErrorClass[]) {
       handler: contract("write", false, true),
       attempts_so_far: 0,
       assessment: null,
+      has_idempotency_key: true,
     });
     assert.equal(d.outcome, "VERIFY_FIRST");
     assert.equal(d.verify_then, "REQUIRE_APPROVAL");
@@ -76,6 +78,7 @@ for (const error of ["http_5xx", "timeout", "rate_limit"] as ErrorClass[]) {
       handler: contract("write", false, false),
       attempts_so_far: 0,
       assessment: null,
+      has_idempotency_key: true,
     });
     assert.equal(d.outcome, "REQUIRE_APPROVAL");
   });
@@ -89,6 +92,7 @@ test("matrix: the handler's contract, not the caller's claim, decides idempotenc
     handler: contract("payment", false, true),
     attempts_so_far: 0,
     assessment: null,
+    has_idempotency_key: true,
   });
   assert.equal(d.risk, "high");
   assert.equal(d.outcome, "VERIFY_FIRST");
@@ -166,4 +170,29 @@ test("matrix: an assessment can only tighten, never loosen", () => {
     assessment: { status: "answered", transient: true, human_review_required: false, permission_issue: false, side_effect_possibly_completed: false, confidence: 0.99 } as any,
   });
   assert.equal(denied.outcome, "BLOCK");
+});
+
+test("matrix: a payment with no idempotency key fails closed, whatever the error", () => {
+  const d = evaluate({
+    operation: { name: "svc.op", idempotent: false, side_effect: "payment" },
+    error: { class: "timeout", http_status: 504 },
+    handler: contract("payment", false, true),
+    attempts_so_far: 0,
+    assessment: null,
+    has_idempotency_key: false,
+  });
+  assert.equal(d.outcome, "BLOCK");
+  assert.match(d.reasons.join(" "), /idempotency key/i);
+});
+
+test("matrix: the same payment with a key is allowed to verify first", () => {
+  const d = evaluate({
+    operation: { name: "svc.op", idempotent: false, side_effect: "payment" },
+    error: { class: "timeout", http_status: 504 },
+    handler: contract("payment", false, true),
+    attempts_so_far: 0,
+    assessment: null,
+    has_idempotency_key: true,
+  });
+  assert.equal(d.outcome, "VERIFY_FIRST");
 });

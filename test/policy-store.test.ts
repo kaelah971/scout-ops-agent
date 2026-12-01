@@ -68,7 +68,7 @@ test("policy: reverting copies the old rules forward as a new version", async ()
 });
 
 test("policy: diff reports every changed key, not just the first", () => {
-  const d = diffRules({ max_auto_retries: 3, min_confidence_for_auto: 0.5, high_risk_side_effects: ["payment"] }, { max_auto_retries: 3, min_confidence_for_auto: 0.8, high_risk_side_effects: ["payment", "destructive"] });
+  const d = diffRules({ max_auto_retries: 3, min_confidence_for_auto: 0.5, high_risk_side_effects: ["payment"], require_idempotency_key_for: ["payment"] }, { max_auto_retries: 3, min_confidence_for_auto: 0.8, high_risk_side_effects: ["payment", "destructive"], require_idempotency_key_for: ["payment"] });
   assert.deepEqual(d.map((x) => x.key).sort(), ["high_risk_side_effects", "min_confidence_for_auto"]);
 });
 

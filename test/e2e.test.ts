@@ -72,7 +72,7 @@ async function setup() {
 }
 
 function makeApp(reg = handlers, ads = adapters()) {
-  return createApp({ db, registry: reg, adapters: ads, adminToken: ADMIN, projectId, sleep: async () => {}, backoffBaseMs: 1 });
+  return createApp({ db, registry: reg, adapters: ads, adminToken: ADMIN, projectId, sleep: async () => {}, backoffBaseMs: 1, reconcileDelaysMs: [] });
 }
 
 const ev = (over: Record<string, unknown> = {}) => ({
@@ -460,4 +460,24 @@ test("box: the Evidence Passport is filed once the incident settles", async () =
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("reconcile: a negative read is re-read before it is believed", async () => {
+  let reads = 0;
+  handlers.register(
+    stubHandler({ id: "h.pay", operation: "payments.charge", idempotent: false, side_effect: "payment" }, {
+      async verify() {
+        reads++;
+        // The write lands late: the first two reads miss it, the third sees it.
+        return reads >= 3 ? { state: "completed", detail: "charge visible after re-read" } : { state: "not_completed", detail: "no charge yet" };
+      },
+    }),
+  );
+  const a = createApp({ db, registry: handlers, adapters: adapters(), adminToken: ADMIN, projectId, sleep: async () => {}, backoffBaseMs: 1, reconcileDelaysMs: [1, 1] });
+  const r = await failStep(a.app, { name: "payments.charge", idempotent: false, side_effect: "payment", idempotency_key: "order-late" }, { class: "timeout", http_status: 504 });
+  await a.idle();
+  const inc = await db.one<any>("select status from incidents where id = $1", [r.incident_id]);
+  assert.equal(inc.status, "resolved_no_retry", "the late write was found instead of being retried");
+  const rechecks = await db.query<any>("select action from audit where action = 'verify.recheck'");
+  assert.equal(rechecks.length, 2, "two re-reads before the third read saw the charge");
 });

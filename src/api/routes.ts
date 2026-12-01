@@ -34,6 +34,7 @@ export interface AppDeps {
   queueInProcess?: boolean;
   sleep?: (ms: number) => Promise<void>;
   backoffBaseMs?: number;
+  reconcileDelaysMs?: number[];
 }
 
 type Vars = { projectId: string; principal: Principal };
@@ -57,7 +58,7 @@ async function testHandlerVerification(db: DB, row: HandlerConfigRow, actor: str
 
 export function createApp(deps: AppDeps) {
   const { db, registry, adapters, adminToken, projectId } = deps;
-  const pipeline = { db, registry, adapters, sleep: deps.sleep, backoffBaseMs: deps.backoffBaseMs };
+  const pipeline = { db, registry, adapters, sleep: deps.sleep, backoffBaseMs: deps.backoffBaseMs, reconcileDelaysMs: deps.reconcileDelaysMs };
 
   // Incidents are processed one at a time, after the event has been acknowledged.
   let chain: Promise<unknown> = Promise.resolve();

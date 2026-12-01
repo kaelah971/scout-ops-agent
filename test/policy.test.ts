@@ -12,6 +12,7 @@ const base = (over: Partial<PolicyInput>): PolicyInput => ({
   error: { class: "http_5xx", http_status: 503 },
   handler: readH,
   attempts_so_far: 0,
+  has_idempotency_key: true,
   assessment: null,
   ...over,
 });
